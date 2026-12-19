@@ -206,6 +206,7 @@ QListView::item:selected, QTableWidget::item:selected, QListWidget::item:selecte
 QHeaderView::section {{ background: {p.card}; border: none; border-bottom: 1px solid {p.border};
                         padding: 6px; font-weight: 600; }}
 QScrollArea {{ border: none; background: transparent; }}
+#DetailsFacts {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {p.border}; border-radius: 4px; min-height: 30px; }}
 QScrollBar::handle:vertical:hover {{ background: {p.subtext}; }}

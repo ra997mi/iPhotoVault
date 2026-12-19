@@ -18,6 +18,35 @@ def photos(win, qtbot):
     return b
 
 
+def test_section_tabs_keep_their_height(qtbot):
+    """A page with wrapped text has a height-for-width, and Qt then takes its preferred
+    height as its minimum. A tall page must not squash the section's title and tabs."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+    from app.gui import theme
+    from app.gui.navigation import Section
+
+    class Tall(QWidget):
+        def sizeHint(self):
+            return QSize(400, 2000)
+
+    page = QWidget()
+    lay = QVBoxLayout(page)
+    wrapped = QLabel("Every photo backed up to this PC. " * 4)
+    wrapped.setWordWrap(True)
+    lay.addWidget(wrapped)
+    lay.addWidget(Tall())
+    section = Section("My Backup", [("a", "Photos", page), ("b", "Videos", QWidget())])
+    section.setStyleSheet(theme.stylesheet(theme.resolve("light")))   # tabs: min-height 0
+    qtbot.addWidget(section)
+    section.resize(900, 500)
+    section.show()
+    qtbot.wait(20)
+    tab = section.tab_buttons["a"]
+    assert tab.height() >= tab.sizeHint().height()
+    assert section.title.height() >= section.title.sizeHint().height()
+
+
 # ------------------------------------------------------------------ empty states
 def test_empty_filter_offers_to_clear_it(gctx, qtbot, window):
     b = photos(window(), qtbot)

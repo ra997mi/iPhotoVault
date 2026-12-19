@@ -24,6 +24,9 @@ class Section(QWidget):
         lay.setSpacing(0)
         head = QWidget()
         head.setObjectName("Page")
+        # Never shorter than it needs: a page with wrapped text asks for its preferred height
+        # as its minimum, and the title and tabs were squashed until the tab labels vanished.
+        head.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         h = QVBoxLayout(head)
         h.setContentsMargins(32, 24, 32, 0)
         h.setSpacing(6)

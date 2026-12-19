@@ -67,6 +67,24 @@ def test_details_only_when_something_is_selected(gctx, qtbot, window):
     assert not b.details.isVisible()
 
 
+def test_details_never_squash_the_page(gctx, qtbot, window):
+    """The details panel scrolls inside itself. Without that, its height became the page's
+    minimum and something gave way: the section's tabs lost their labels, or the panel
+    itself was cut off."""
+    win = window()
+    b = photos(win, qtbot)
+    win.resize(1280, 640)
+    section = win.sections["backup"]
+    tab = section.tab_buttons["photos"]
+    b.view.setCurrentIndex(b.model.index_of(0))
+    b.f_path.setText("C:\\" + "very long folder name\\" * 12 + "IMG_0001.JPG")
+    qtbot.wait(50)
+    assert b.details.isVisible()
+    assert tab.height() >= tab.sizeHint().height()
+    assert section.title.height() >= section.title.sizeHint().height()
+    assert b.details.height() >= b.details.minimumSizeHint().height()
+
+
 def test_tile_size_slider(gctx, qtbot, window):
     from app.gui.tiles import TILE_SIZES
     win = window()

@@ -8,8 +8,8 @@ from pathlib import Path
 from PySide6.QtCore import QAbstractListModel, QDate, QEvent, QModelIndex, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSplitter,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+                               QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from app.gui.tiles import HEADER_ROLE, SizeSlider, make_grid, month_title
 from app.gui.widgets import (Card, Page, breakable, human_bytes, human_time, open_path,
@@ -221,10 +221,21 @@ class MediaBrowser(QWidget):
         self.close_details.clicked.connect(self.clear_selection)
         head.addWidget(self.close_details)
         side.body.addLayout(head)
+        # Preview and facts scroll inside the card: unscrolled, their height (a long path
+        # wraps over many lines) became the page's minimum and squashed the tabs above.
+        self.details_scroll = QScrollArea()
+        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        facts = QWidget()
+        facts.setObjectName("DetailsFacts")          # transparent: the card shows through
+        self.details_scroll.viewport().setAutoFillBackground(False)
+        body = QVBoxLayout(facts)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(6)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(220)
-        side.body.addWidget(self.preview)
+        body.addWidget(self.preview)
         info = QFormLayout()
         info.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.f_name, self.f_type, self.f_size, self.f_res = QLabel(), QLabel(), QLabel(), QLabel()
@@ -239,14 +250,16 @@ class MediaBrowser(QWidget):
                          ("Albums", self.f_albums), ("Hidden in iCloud", self.f_hidden),
                          ("SHA-256", self.f_hash)):
             info.addRow(title, w)
-        side.body.addLayout(info)
-        buttons = QHBoxLayout()
+        body.addLayout(info)
+        body.addStretch(1)
+        self.details_scroll.setWidget(facts)
+        side.body.addWidget(self.details_scroll, 1)
+        buttons = QHBoxLayout()            # stays in view below the scrolling facts
         self.b_open = QPushButton("Open")
         self.b_folder = QPushButton("Show in folder")
         buttons.addWidget(self.b_open)
         buttons.addWidget(self.b_folder)
         side.body.addLayout(buttons)
-        side.body.addStretch(1)
         split.addWidget(side)
         split.setStretchFactor(0, 1)
         lay.addWidget(split, 1)
@@ -361,7 +374,8 @@ class MediaBrowser(QWidget):
             return
         pm = idx.data(Qt.ItemDataRole.DecorationRole)
         if pm is not None:
-            self.preview.setPixmap(pm.scaled(260, 260, Qt.AspectRatioMode.KeepAspectRatio,
+            # 230: fits the narrowest card (280 less margins and scroll bar), nothing cut off
+            self.preview.setPixmap(pm.scaled(230, 230, Qt.AspectRatioMode.KeepAspectRatio,
                                              Qt.TransformationMode.SmoothTransformation))
         info = self.win.thumbs.info(r["sha256"])
         self.f_name.setText(r["filename"])
