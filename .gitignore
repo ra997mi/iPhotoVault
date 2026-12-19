@@ -11,3 +11,6 @@ logs/*.log
 
 # personal notes for Claude Code
 CLAUDE.local.md
+
+# working notes for building features (design docs, plans) - kept local
+docs/superpowers/
