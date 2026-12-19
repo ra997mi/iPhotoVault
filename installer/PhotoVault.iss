@@ -4,7 +4,7 @@
 
 #define AppName "iPhotoVault"      ; the name people see (program files keep "PhotoVault")
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #define SourceDir "..\dist\PhotoVault"
 

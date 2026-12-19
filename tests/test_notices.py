@@ -57,6 +57,7 @@ def test_exe_version_details():
     info = str(make_version_info("iPhotoVault", "PhotoVault.exe"))
     for text in ("iPhotoVault", "PhotoVault.exe", __version__, "Copyright"):
         assert text in info, text
-    assert "filevers=(1, 0, 0, 0)" in info.replace(" ", "").replace("filevers=(1,0,0,0)", "filevers=(1, 0, 0, 0)")
+    filevers = "filevers=(" + ",".join([*__version__.split("."), "0"]) + ")"
+    assert filevers in info.replace(" ", "")
     spec = (ROOT / "installer" / "photovault.spec").read_text(encoding="utf-8")
     assert spec.count("version=make_version_info(") == 2
