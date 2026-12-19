@@ -60,8 +60,9 @@ Every forbidden option has its own test.
 
 ## Network
 
-- PhotoVault talks only to Apple, through icloudpd. No third-party cloud, no telemetry, no
-  router changes.
+- PhotoVault talks only to Apple (through icloudpd and the iCloud page) and to GitHub (to
+  check for updates, see Updates below). No third-party cloud, no telemetry, no router
+  changes.
 - The GUI and the background worker communicate through the database (a commands table and a
   status table), so there is no listening port.
 - The one exception: with a download speed limit set, a throttling tunnel proxy listens on

@@ -15,18 +15,46 @@ from iCloud, and nothing on your disk is overwritten.
 
 (The pictures come from the automated tests, so the photos are coloured test images.)
 
+## Download
+Get the latest version from **[Releases](https://github.com/ra997mi/iPhotoVault/releases/latest)**:
+- `iPhotoVault-Setup-x.y.z.exe` - the installer (no administrator rights needed). Installed
+  copies update themselves.
+- `iPhotoVault-x.y.z-portable.zip` - runs from a folder; download new versions by hand.
+
+The installer is not code-signed yet, so Windows may show "Windows protected your PC". Click
+**More info**, then **Run anyway**. To check the file first, compare its SHA-256
+(`Get-FileHash iPhotoVault-Setup-x.y.z.exe`) with `SHA256SUMS.txt` on the same release page.
+
+Then follow `docs/USER_GUIDE.md`.
+
+**Needs:** Windows 10 (version 1809 or later) or Windows 11, and an Apple ID with iCloud Photos.
+With Advanced Data Protection on, "Access iCloud Data on the Web" must be turned on in the
+iPhone's iCloud settings (see `docs/LIMITATIONS.md`).
+
+## Features
+- Backs up photos, videos, Live Photos, RAW and edited versions, including the **Hidden** album.
+- **Several Apple accounts**, each with its own backup folder and schedule.
+- **Runs in the background** from Windows sign-in, with a tray icon and notifications.
+- **iCloud page:** browse your iCloud library and play videos without downloading them, with
+  ticks on what is already backed up.
+- Browse the backup by month, album, photos or videos; damaged copies are kept apart in
+  `Quarantine\`, never overwritten.
+- Download speed limit, light and dark theme, and **automatic updates** (signed, installed
+  only when you click).
+
+## Privacy
+- Your Apple ID password is kept only in Windows Credential Manager - never in a file, log or
+  the database.
+- It talks only to Apple (for your photos) and GitHub (to check for updates). No third-party
+  cloud, no account of ours, no telemetry.
+- Nothing is ever deleted from iCloud. Details: `docs/SECURITY.md`.
+
 ## How it works
 PhotoVault downloads originals straight from Apple's servers using
 [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) (MIT), so
 *Optimize iPhone Storage* doesn't matter and the iPhone can be off. A background worker
 (started at Windows sign-in, with a tray icon) checks for new media every 30 minutes. Every
 file is format-checked and SHA-256 hashed before it counts as backed up.
-
-## Get it
-- Build: `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1`
-  -> `dist\iPhotoVault-Setup-1.1.0.exe` and a portable zip (see `docs/BUILDING.md`), or run the
-  **build-windows** GitHub Actions workflow.
-- Then follow `docs/USER_GUIDE.md`.
 
 ## Documentation
 What changed in each version: `CHANGELOG.md`.
@@ -41,6 +69,9 @@ What changed in each version: `CHANGELOG.md`.
 | `docs/sample-settings.json` | Every setting with its default |
 
 ## Development
+Build the installer and portable zip yourself:
+`powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1` -> `dist\` (see
+`docs/BUILDING.md`).
 ```powershell
 py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
@@ -53,3 +84,6 @@ MIT - see `LICENSE`. The open-source parts it ships (icloudpd, Qt/PySide6, FFmpe
 pi-heif with libheif and libde265, keyring and others) keep their own licenses; all of them
 are listed with their full texts in `THIRD_PARTY_NOTICES.txt` (also under Settings > About).
 After changing `requirements.txt`, run `python scripts/third_party_notices.py`.
+
+iPhotoVault is an independent project. It is not made, endorsed or supported by Apple.
+Apple, iCloud, iPhone and Live Photos are trademarks of Apple Inc.
