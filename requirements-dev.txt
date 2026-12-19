@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest>=8
+pytest-qt>=4.4
+pyinstaller>=6.10
+pytest-xdist>=3.6           # parallel tests (-n auto in pyproject.toml)
+ruff>=0.8                   # unused code checks (tests/test_code_hygiene.py)
+vulture>=2.11               # dead-code scan: python -m vulture app --exclude app/vendor
+pytest-timeout>=2.3          # stops a test that hangs (pytest --timeout 120)

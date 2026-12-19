@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.spec
+# the installer's build recipe is source, not output
+!installer/photovault.spec
+logs/*.log
+
+# personal notes for Claude Code
+CLAUDE.local.md

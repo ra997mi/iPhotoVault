@@ -1,0 +1,28 @@
+name: tests
+# Run by hand only (Actions > tests > Run workflow). A version tag is tested by
+# build-windows.yml, which refuses to build or publish when a test fails.
+on:
+  workflow_dispatch:
+concurrency:               # a newer push cancels the run it replaces
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    # iPhotoVault runs only on Windows (Credential Manager, Task Scheduler, msvcrt locks).
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -rs --timeout 300

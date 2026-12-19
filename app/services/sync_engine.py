@@ -1,0 +1,532 @@
+"""The backup run: check -> download with icloudpd -> verify and index -> albums -> record.
+
+Modes
+- INCREMENTAL: icloudpd stops after N consecutive already-saved items (fast, every 30 min).
+- FULL: walks the whole iCloud library (first backup, and whenever files went missing).
+- RETRY_FAILED: a full pass; icloudpd fetches whatever is not on disk yet.
+- RESCAN: full pass plus re-hashing every file in the backup folder.
+- VERIFY: re-hash the local library only, no iCloud access.
+- ALBUMS: refresh album membership only.
+
+Resuming after any interruption needs no special state: icloudpd skips files that
+already exist and writes new ones to temporary names first, and the indexer only
+marks files backed up after verifying them.
+"""
+
+from __future__ import annotations
+
+import collections
+import enum
+import logging
+import tempfile
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from app.config import ACCOUNT_FIELDS
+from app.database.connection import Database, utc_now
+from app.database.repositories import AccountRepository, SettingsRepository
+from app.downloader.indexer import IndexResult, LibraryIndexer
+from app.downloader.live_recorder import LiveRecorder
+from app.downloader.process import IcloudpdProcess
+from app.icloud import commands
+from app.icloud.locator import IcloudpdInfo, IcloudpdNotFound, locate
+from app.icloud.output_parser import LOG_LINE, Ev, Event, Prompt
+from app.security.credentials import normalize_apple_id
+from app.services.errors import MESSAGES, Outcome
+from app.storage.atomic import cleanup_stale_temp_files
+from app.storage.disk import GB, DestinationState, check_destination
+from app.storage.layout import LibraryLayout
+from app.workers.locks import FileLock
+
+log = logging.getLogger(__name__)
+
+# Built-in iCloud views that are not user albums (album listing skips them).
+SMART_ALBUMS = {"All Photos", "Recently Deleted", "Hidden", "Recents", "Library"}
+MIN_FREE_BYTES = 1 * GB
+
+
+class SyncMode(str, enum.Enum):
+    INCREMENTAL = "incremental"
+    FULL = "full_scan"
+    RETRY_FAILED = "retry_failed"
+    RESCAN = "rescan"
+    VERIFY = "verify"
+    ALBUMS = "albums"
+
+
+@dataclass
+class SyncProgress:
+    phase: str = "starting"          # starting, downloading, verifying, albums, done
+    mode: str = ""
+    expected: int | None = None      # items iCloud reports (whole library)
+    downloaded: int = 0
+    failed: int = 0
+    bytes_downloaded: int = 0
+    speed_bps: float = 0.0
+    current: str = ""
+    started_at: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class SyncResult:
+    outcome: Outcome
+    message: str
+    mode: SyncMode
+    job_id: int | None = None
+    files_found: int = 0
+    files_downloaded: int = 0
+    files_failed: int = 0
+    bytes_downloaded: int = 0
+    new_media: int = 0
+    errors: list[str] = field(default_factory=list)
+    needs_full_scan: bool = False
+    low_space: bool = False
+    index: IndexResult | None = None
+
+
+class SyncEngine:
+    def __init__(self, ctx, *, engine: IcloudpdInfo | None = None,
+                 on_progress: Callable[[SyncProgress], None] | None = None) -> None:
+        self.ctx = ctx
+        self._engine = engine
+        self.on_progress = on_progress or (lambda p: None)
+        self.session_lock = FileLock(ctx.session_dir / ".session.lock")
+        self.progress = SyncProgress()
+        self._last_emit = 0.0
+        # icloudpd's output is read on its own thread, which must not touch the database
+        # or call on_progress (callers publish through a Database made on run()'s thread).
+        # Its events wait here until run()'s thread writes them.
+        self._queued_events: collections.deque[tuple[int | None, str, str]] = collections.deque()
+
+    # ------------------------------------------------------------- helpers
+    def engine(self) -> IcloudpdInfo:
+        if self._engine is None:
+            self._engine = locate()
+        return self._engine
+
+    def _emit(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if force or now - self._last_emit > 0.5:
+            self._last_emit = now
+            self.on_progress(SyncProgress(**asdict(self.progress)))
+
+    def _event(self, job_id: int | None, level: str, message: str) -> None:
+        self.ctx.sync.add_event(job_id, level, message)
+
+    def _flush_events(self) -> None:
+        """Write the events queued by the output-reader thread (call on run()'s thread)."""
+        while self._queued_events:
+            self._event(*self._queued_events.popleft())
+
+    # ------------------------------------------------------------- main entry
+    def run(self, mode: SyncMode, cancel: threading.Event | None = None) -> SyncResult:
+        cancel = cancel or threading.Event()
+        s = self.ctx.settings
+        self.progress = SyncProgress(mode=mode.value, started_at=utc_now())
+        self._emit(force=True)
+
+        if not s.backup_folder or (mode != SyncMode.VERIFY and not s.apple_id):
+            return SyncResult(Outcome.NOT_CONFIGURED, MESSAGES[Outcome.NOT_CONFIGURED], mode)
+        dest = check_destination(s.backup_folder, create=True,
+                                 warn_percent=s.storage_warning_percent,
+                                 warn_min_bytes=s.storage_warning_min_gb * GB)
+        if dest.state in (DestinationState.MISSING, DestinationState.NOT_A_DIRECTORY,
+                          DestinationState.NOT_CONFIGURED):
+            return SyncResult(Outcome.DESTINATION_UNAVAILABLE, dest.message or
+                              MESSAGES[Outcome.DESTINATION_UNAVAILABLE], mode)
+        if dest.state == DestinationState.NOT_WRITABLE:
+            return SyncResult(Outcome.PERMISSION_DENIED, MESSAGES[Outcome.PERMISSION_DENIED], mode)
+        if mode != SyncMode.VERIFY and dest.free_bytes < MIN_FREE_BYTES:
+            return SyncResult(Outcome.DISK_FULL, MESSAGES[Outcome.DISK_FULL], mode)
+
+        apple_id = normalize_apple_id(s.apple_id) if s.apple_id else "local"
+        account_id = self.ctx.account_id if self.ctx.account_id is not None \
+            else self.ctx.accounts.upsert(apple_id)
+        layout = LibraryLayout.from_settings(s.backup_folder, s)
+        layout.ensure()
+
+        if mode == SyncMode.INCREMENTAL and not self.ctx.sync.has_completed(
+                ["full_scan", "rescan", "retry_failed"]):
+            mode = SyncMode.FULL  # first backup must walk the whole library
+            self.progress.mode = mode.value
+
+        job_id = self.ctx.sync.create_job(mode.value, account_id)
+        self.ctx.sync.set_status(job_id, "running")
+        started = utc_now()
+        self._event(job_id, "info", f"{mode.value.replace('_', ' ').capitalize()} started")
+        result = SyncResult(Outcome.SUCCESS, "", mode, job_id, low_space=not dest.state == DestinationState.OK)
+        if result.low_space:
+            self._event(job_id, "warning", "The backup drive is almost full.")
+
+        try:
+            if mode in (SyncMode.VERIFY, SyncMode.ALBUMS):
+                pass
+            else:
+                if not self.session_lock.acquire(timeout=60):
+                    result.outcome = Outcome.BUSY
+                else:
+                    try:
+                        self._download(mode, apple_id, account_id, layout, job_id, cancel, result)
+                    finally:
+                        self.session_lock.release()
+
+            # Always index what is on disk, even after a failed or cancelled download,
+            # so every completed file is verified and counted.
+            if result.outcome not in (Outcome.ENGINE_MISSING, Outcome.DESTINATION_UNAVAILABLE) and not (
+                    cancel.is_set() and mode != SyncMode.VERIFY):
+                self.progress.phase = "verifying"
+                self._emit(force=True)
+                full_verify = mode in (SyncMode.RESCAN, SyncMode.VERIFY)
+                idx = LibraryIndexer(self.ctx.media, layout, account_id).run(
+                    full_verify=full_verify, cancel=cancel,
+                    progress=lambda rel, n: self._set_current(rel))
+                result.index = idx
+                result.new_media += idx.new_files   # plus those recorded during the download
+                result.files_found = idx.scanned
+                if idx.quarantined:
+                    self._event(job_id, "warning",
+                                f"{len(idx.quarantined)} damaged file(s) moved to Quarantine; "
+                                "they will be downloaded again.")
+                if idx.missing:
+                    self._event(job_id, "warning",
+                                f"{len(idx.missing)} file(s) are missing from the backup folder; "
+                                "they will be downloaded again.")
+                result.needs_full_scan = bool(idx.quarantined or idx.missing)
+                if idx.cancelled:
+                    result.outcome = Outcome.CANCELLED
+
+            if (mode == SyncMode.ALBUMS or (mode in (SyncMode.FULL, SyncMode.RESCAN)
+                                            and self.ctx.settings.sync_album_membership)) \
+                    and result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL):
+                self._albums(apple_id, account_id, layout, job_id, cancel, result)
+        except IcloudpdNotFound:
+            result.outcome = Outcome.ENGINE_MISSING
+        except PermissionError:
+            result.outcome = Outcome.PERMISSION_DENIED
+        except OSError as exc:
+            result.outcome = Outcome.DISK_FULL if getattr(exc, "errno", None) == 28 else Outcome.FAILED
+            result.errors.append(str(exc))
+            log.exception("Sync failed")
+        except Exception as exc:
+            result.outcome = Outcome.FAILED
+            result.errors.append(f"{type(exc).__name__}: {exc}")
+            log.exception("Sync failed")
+
+        if cancel.is_set() and result.outcome == Outcome.SUCCESS:
+            result.outcome = Outcome.CANCELLED
+        if result.outcome == Outcome.SUCCESS and result.files_failed:
+            result.outcome = Outcome.PARTIAL
+        result.message = result.message or MESSAGES[result.outcome]
+
+        job_status = {Outcome.SUCCESS: "completed", Outcome.PARTIAL: "completed",
+                      Outcome.CANCELLED: "cancelled"}.get(result.outcome, "failed")
+        if mode in (SyncMode.FULL, SyncMode.RETRY_FAILED, SyncMode.RESCAN) and \
+                result.outcome == Outcome.PARTIAL:
+            job_status = "failed"  # a partial full scan does not count as a completed one
+        self.ctx.sync.set_status(job_id, job_status,
+                                 None if job_status == "completed" else result.message)
+        self.ctx.sync.record_history(
+            job_id=job_id, started_at=started, completed_at=utc_now(),
+            files_found=result.files_found, files_downloaded=result.files_downloaded,
+            files_failed=result.files_failed, bytes_downloaded=result.bytes_downloaded,
+            succeeded=result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL))
+        level = "info" if result.outcome in (Outcome.SUCCESS, Outcome.CANCELLED) else "warning"
+        self._event(job_id, level, f"{result.message} ({result.files_downloaded} downloaded, "
+                                   f"{result.files_failed} failed)")
+        if result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL):
+            self._snapshot_database(layout, account_id, s)
+        self.progress.phase = "done"
+        self._emit(force=True)
+        return result
+
+    def _set_current(self, rel: str) -> None:
+        self.progress.current = rel
+        self._emit()
+
+    # ------------------------------------------------------------- download
+    def _download(self, mode: SyncMode, apple_id: str, account_id: int, layout: LibraryLayout,
+                  job_id: int, cancel: threading.Event, result: SyncResult) -> None:
+        """The whole library, then - if enabled - iCloud's Hidden album into <backup>\\Hidden.
+
+        icloudpd's whole-library listing leaves Hidden out, and naming an album replaces the
+        whole library, so Hidden needs a second run. It only runs when the first one ended
+        normally: after a sign-in problem, a full disk or a cancel it would fail the same way."""
+        self._download_pass(mode, apple_id, account_id, layout, job_id, cancel, result)
+        if not self.ctx.settings.include_hidden_in_backups or cancel.is_set():
+            return
+        first = result.outcome
+        if first not in (Outcome.SUCCESS, Outcome.PARTIAL):
+            return
+        self._download_pass(mode, apple_id, account_id, layout.hidden, job_id, cancel, result,
+                            album=commands.HIDDEN_ALBUM)
+        if first == Outcome.PARTIAL and result.outcome == Outcome.SUCCESS:
+            result.outcome = Outcome.PARTIAL
+
+    def _download_pass(self, mode: SyncMode, apple_id: str, account_id: int, layout: LibraryLayout,
+                       job_id: int, cancel: threading.Event, result: SyncResult,
+                       album: str | None = None) -> None:
+        s = self.ctx.settings
+        engine = self.engine()
+        temp_suffixes = (commands.TEMP_SUFFIX, ".pvtmp")
+        for d in layout.media_dirs():
+            cleanup_stale_temp_files(d, temp_suffixes)
+        args = commands.download_args(apple_id, self.ctx.session_dir, layout, s,
+                                      incremental=mode == SyncMode.INCREMENTAL, album=album)
+        flags = {"all_done": False, "auth": None, "net": False, "unavailable": False,
+                 "incomplete": False, "last_output": time.monotonic(),
+                 "last_dir": layout.photos_dir}
+        expected_before = self.progress.expected if album else 0   # passes add up
+        self.progress.phase = "downloading"
+        self._emit(force=True)
+
+        def on_event(ev: Event) -> None:
+            flags["last_output"] = time.monotonic()
+            k = ev.kind
+            if k == Ev.DOWNLOAD_PLAN and ev.data.get("count", "").isdigit():
+                self.progress.expected = expected_before + int(ev.data["count"])
+            elif k == Ev.DOWNLOADED:
+                result.files_downloaded += 1
+                self.progress.downloaded = result.files_downloaded
+                path = ev.data.get("path", "")
+                self.progress.current = Path(path).name
+                if path:
+                    recorder.add(path)   # checked and recorded in the background
+                if "..." not in path:
+                    flags["last_dir"] = Path(path).parent
+                    try:
+                        size = Path(path).stat().st_size
+                        result.bytes_downloaded += size
+                        self.progress.bytes_downloaded = result.bytes_downloaded
+                    except OSError:
+                        pass
+                # no _emit() here: _watch() reports progress from run()'s thread
+            elif k in (Ev.DOWNLOAD_ERROR, Ev.CONNECTION_ERROR):
+                result.files_failed += 1
+                self.progress.failed = result.files_failed
+                result.errors.append(ev.message)
+                self._queued_events.append((job_id, "error", ev.message))
+                if k == Ev.CONNECTION_ERROR:
+                    flags["net"] = True
+            elif k in (Ev.AUTH_2FA_REQUIRED, Ev.AUTH_2SA_REQUIRED, Ev.AUTH_NO_SESSION):
+                flags["auth"] = Outcome.AUTH_REQUIRED
+                proc.stop()   # never sit at a code prompt in the background
+            elif k == Ev.AUTH_FAILED:
+                flags["auth"] = Outcome.AUTH_FAILED
+            elif k in (Ev.SERVICE_UNAVAILABLE, Ev.APPLE_REFUSING):
+                flags["unavailable"] = True
+            elif k == Ev.LISTING_INCOMPLETE:
+                flags["incomplete"] = True
+                self._queued_events.append((job_id, "warning", ev.message))
+            elif k == Ev.ALL_DONE:
+                flags["all_done"] = True
+            elif k in (Ev.DISK_FULL, Ev.PERMISSION_DENIED):
+                flags["fatal"] = Outcome.DISK_FULL if k == Ev.DISK_FULL else Outcome.PERMISSION_DENIED
+                result.errors.append(ev.message)
+                proc.stop()   # every following file would fail the same way
+
+        def on_prompt(prompt: Prompt, text: str) -> None:
+            flags["auth"] = Outcome.AUTH_REQUIRED
+            proc.stop()
+
+        proxy = None
+        env = None
+        if s.bandwidth_limit_kbps > 0:
+            import os
+            from app.downloader.throttle_proxy import ThrottleProxy
+            proxy = ThrottleProxy(s.bandwidth_limit_kbps).start()
+            env = {**os.environ, **proxy.env()}
+        proc = IcloudpdProcess(engine.command, args, on_event=on_event, on_prompt=on_prompt, env=env)
+        # Files appear in the app while icloudpd is still running (see live_recorder.py).
+        recorder = LiveRecorder(self.ctx.paths.database_file, layout, account_id, cancel)
+        recorder.start()
+        try:
+            self._watch(proc, flags, layout, result, cancel, s)
+        finally:
+            self._flush_events()
+            recorder.close()
+            result.new_media += recorder.recorded
+            if proxy:
+                proxy.stop()
+        code = proc.returncode if proc.returncode is not None else proc.wait(timeout=30)
+        self.progress.speed_bps = 0.0
+        for d in layout.media_dirs():
+            cleanup_stale_temp_files(d, temp_suffixes)
+        stalled = flags.get("stalled", False)
+        self._classify(proc, code, flags, stalled, cancel, result, job_id)
+
+    def _watch(self, proc, flags, layout, result, cancel, s) -> None:
+        proc.start()
+        window: list[tuple[float, int]] = []
+        last_in_flight = -1
+        while proc.running:
+            if cancel.is_set():
+                proc.stop()
+                break
+            now = time.monotonic()
+            # Only the folder icloudpd is writing to is checked, so this stays cheap
+            # for libraries with hundreds of thousands of files.
+            in_flight = _temp_bytes(flags["last_dir"])
+            if in_flight != last_in_flight:
+                last_in_flight = in_flight
+                flags["last_output"] = now   # bytes still arriving: not stalled
+            if now - flags["last_output"] > s.download_timeout_s:
+                log.warning("No download progress for %ss; stopping icloudpd", s.download_timeout_s)
+                flags["stalled"] = True
+                proc.stop()
+                break
+            window.append((now, result.bytes_downloaded + in_flight))
+            window[:] = [w for w in window if now - w[0] <= 10]
+            if len(window) > 1 and window[-1][0] > window[0][0]:
+                self.progress.speed_bps = max(0.0, (window[-1][1] - window[0][1]) /
+                                              (window[-1][0] - window[0][0]))
+            self._flush_events()
+            self._emit()
+            proc.wait_exit(0.5)   # wakes as soon as icloudpd exits; cancel is seen within 0.5 s
+        proc.wait(timeout=30)
+
+    def _classify(self, proc, code, flags, stalled, cancel, result, job_id) -> None:
+        s = self.ctx.settings
+        if not check_destination(s.backup_folder).usable:
+            # e.g. the USB drive was unplugged during the backup
+            result.outcome = Outcome.DESTINATION_UNAVAILABLE
+            return
+        if cancel.is_set():
+            result.outcome = Outcome.CANCELLED
+        elif flags.get("fatal"):
+            result.outcome = flags["fatal"]
+        elif flags["auth"]:
+            result.outcome = flags["auth"]
+        elif stalled:
+            result.outcome = Outcome.STALLED
+        elif flags["unavailable"] and not result.files_downloaded:
+            result.outcome = Outcome.ICLOUD_UNAVAILABLE
+        elif flags["net"] and not result.files_downloaded and not flags["all_done"]:
+            result.outcome = Outcome.OFFLINE
+        elif code == 0 and (flags["all_done"] or flags["incomplete"]):
+            result.outcome = Outcome.PARTIAL if (flags["incomplete"] or result.files_failed) \
+                else Outcome.SUCCESS
+        elif code == 0:
+            result.outcome = Outcome.SUCCESS if not result.files_failed else Outcome.PARTIAL
+        else:
+            result.outcome = Outcome.FAILED
+            tail = [l for l in proc.lines[-5:] if l.strip()]
+            result.errors.extend(tail)
+            for line in tail:
+                self._event(job_id, "error", line)
+
+    # ------------------------------------------------------------- albums
+    def _albums(self, apple_id: str, account_id: int, layout: LibraryLayout, job_id: int,
+                cancel: threading.Event, result: SyncResult) -> None:
+        """Album membership: list each album against an empty folder so icloudpd prints
+        every file path in it, then map those paths onto the backup folder."""
+        if not self.session_lock.acquire(timeout=60):
+            return
+        try:
+            self.progress.phase = "albums"
+            self._emit(force=True)
+            s = self.ctx.settings
+            names: list[str] = []
+            listing = IcloudpdProcess(self.engine().command,
+                                      commands.list_albums_args(apple_id, self.ctx.session_dir, s),
+                                      on_prompt=lambda p, t: listing.stop())
+            listing.start()
+            if listing.wait(timeout=600) != 0:
+                self._event(job_id, "warning", "Could not read the album list from iCloud.")
+                return
+            lines = [l.strip() for l in listing.lines]
+            if "Albums:" in lines:
+                names = [n for n in lines[lines.index("Albums:") + 1:]
+                         if n and n not in SMART_ALBUMS and not LOG_LINE.match(n)]
+            with tempfile.TemporaryDirectory(prefix="pv-albums-", dir=self.ctx.paths.temp_dir) as tmp:
+                empty = Path(tmp)
+                tmp_layout = LibraryLayout(empty, layout.separate_videos, layout.separate_live_photos)
+                for name in names:
+                    if cancel.is_set():
+                        return
+                    self.progress.current = name
+                    self._emit()
+                    paths: list[str] = []
+                    proc = IcloudpdProcess(
+                        self.engine().command,
+                        commands.album_listing_args(apple_id, self.ctx.session_dir, s, name, empty),
+                        on_event=lambda ev: paths.append(ev.data["path"]) if ev.kind == Ev.PRINTED_PATH else None,
+                        on_prompt=lambda p, t: proc.stop())
+                    proc.start()
+                    if proc.wait(timeout=1800) != 0:
+                        self._event(job_id, "warning", f"Could not list album '{name}'.")
+                        continue
+                    ids = []
+                    for p in paths:
+                        try:
+                            rel = tmp_layout.relative(Path(p))
+                        except ValueError:
+                            continue
+                        row = self.ctx.media.get_by_local_path(rel)
+                        if row:
+                            ids.append(row["id"])
+                    self.ctx.media.replace_album_members(account_id, name, ids)
+            self._event(job_id, "info", f"Album information updated ({len(names)} albums).")
+        finally:
+            self.session_lock.release()
+
+    # ------------------------------------------------------------- database snapshot
+    def _snapshot_database(self, layout: LibraryLayout, account_id: int, settings) -> None:
+        """Copy the database into the backup folder, holding only this account's records:
+        the folder may belong to another family member, who must not see anyone else's."""
+        tmp = None
+        try:
+            dest = layout.database_snapshot_dir / "photovault.db"
+            tmp = dest.with_suffix(".db.pvtmp")
+            _remove_sqlite_file(tmp)   # left over from an interrupted snapshot
+            self.ctx.db.backup_to(tmp)
+            copy = Database(tmp)
+            try:
+                accounts = AccountRepository(copy)
+                for row in accounts.list():
+                    if row["id"] != account_id:
+                        accounts.delete_account_data(row["id"])
+                SettingsRepository(copy).set_many(
+                    {name: getattr(settings, name) for name in ACCOUNT_FIELDS})
+                with copy.transaction() as c:   # runtime state of the app, not a record
+                    c.execute("DELETE FROM worker_commands")
+                    c.execute("DELETE FROM worker_state")
+                copy.execute("PRAGMA journal_mode = DELETE")   # one self-contained file
+                copy.execute("VACUUM")
+            finally:
+                copy.close()
+            tmp.replace(dest)
+        except Exception as exc:  # a snapshot failure must never fail the backup
+            log.warning("Could not copy the database to the backup folder: %s", exc)
+            # The copy may still hold other accounts' records: never leave it behind.
+            if tmp is not None:
+                try:
+                    _remove_sqlite_file(tmp)
+                except OSError as cleanup_exc:
+                    log.warning("Could not remove the unfinished database copy: %s",
+                                cleanup_exc)
+
+
+def _remove_sqlite_file(path: Path) -> None:
+    """Remove one of PhotoVault's own temporary database files and its journal files."""
+    for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm"), Path(f"{path}-journal")):
+        p.unlink(missing_ok=True)
+
+
+def _temp_bytes(directory: Path) -> int:
+    """Bytes in icloudpd's in-flight temp files in one folder (for speed and stall checks)."""
+    total = 0
+    try:
+        for p in Path(directory).glob(f"*{commands.TEMP_SUFFIX}"):
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return total

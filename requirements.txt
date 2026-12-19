@@ -1,0 +1,15 @@
+# Runtime dependencies (versions the test suite was run with).
+PySide6-Essentials==6.12.1   # Qt widgets only; the full PySide6 bundle is not needed
+PySide6-Addons==6.12.1       # QtMultimedia only (video playback on the iCloud page)
+keyring==25.7.0              # Windows Credential Manager
+Pillow==13.0.0               # thumbnails, camera models
+pi-heif==1.4.0               # HEIC/HEIF thumbnails (decode only: no GPL x265 encoder)
+# iCloud viewer: runtime needs of the vendored pyicloud_ipd (app/vendor, icloudpd v1.36.2)
+requests==2.34.2
+srp==1.0.22
+tzlocal==5.4.5
+pytz==2026.6
+tzdata==2026.6               # time zones for tzlocal on Windows
+typing_extensions==4.16.0
+# Download engine - pinned to the version PhotoVault's integration and guard were checked against.
+icloudpd==1.36.2

@@ -1,0 +1,86 @@
+# Security
+
+## Secrets
+
+| Secret | Where it is stored | Notes |
+|---|---|---|
+| Apple ID password | Windows Credential Manager, entry `pyicloud://icloud-password` with your Apple ID as user name - the entry icloudpd itself reads | If "remember" is off, it is stored only for the duration of the sign-in and then deleted. Removable with Sign out or `--forget-password`. |
+| Fallback if Credential Manager fails | DPAPI-encrypted file in `%LOCALAPPDATA%\PhotoVault\Secrets` | Bound to your Windows account; useless on another PC or account. Filename is a hash, not the Apple ID. |
+| iCloud session cookies (written by icloudpd) | `%LOCALAPPDATA%\PhotoVault\Session` | Plain files, protected by your user-profile permissions. Anyone with your Windows account can read them; that is the same trust level as your browser's cookies. |
+
+With several accounts there is one Credential Manager entry per Apple ID (the Apple ID is the
+user name), and each account keeps its session cookies in its own folder under
+`Session\accounts\`. Removing an account deletes its entry and its session files: an
+account added in the app loses its whole folder under `Session\accounts\`; the account
+set up before multi-account support loses only its own cookie and session files from the
+shared `Session` folder.
+
+PhotoVault refuses to store secrets if no secure store exists. It never falls back to
+plaintext.
+
+The password never appears on a command line, in a pipe, in an environment variable or in
+a file written by PhotoVault. Verification codes are written to icloudpd's standard input and
+registered with the log redactor.
+
+The database stores only a *reference* to the credential entry (`accounts.authentication_reference`).
+A test (`test_account_service_never_puts_password_in_db`) dumps the whole database and checks
+that the password is absent.
+
+## Logs
+
+Every log handler runs through `RedactingFilter`:
+- secrets passed through the credential store are masked wherever they appear;
+- `password=`, `token=`, `X-Apple-*` headers, cookies, `Authorization`/`Bearer` values,
+  six-digit verification codes and `--password` arguments are masked;
+- email addresses are shortened to `j***@example.com`;
+- exception tracebacks are redacted too.
+
+## icloudpd
+
+`app/security/icloudpd_guard.py` blocks, before launch:
+- anything that deletes from iCloud: `--auto-delete`, `--delete-after-download`,
+  `--keep-icloud-recent-days`, `--delete-list*`, `--prune-orphans*`;
+- network listeners: `--webui-api`, `--webui-host`, `--mfa-provider webui`,
+  `--password-provider webui` (icloudpd's web UI binds to `0.0.0.0` by default);
+- secrets on the command line: `-p/--password`, `--password-provider parameter`,
+  SMTP credentials, `--notification-script`;
+- `--ignore-indexing-state` (can produce an incomplete listing);
+- `--set-exif-datetime` (modifies downloaded originals).
+
+Every forbidden option has its own test.
+
+## Files and paths
+
+- Filenames from iCloud are untrusted. They are normalised, stripped of characters Windows
+  forbids, kept clear of reserved names (`CON`, `NUL`, `COM1`...), and limited to 255 UTF-16 units
+  with the extension preserved.
+- `safe_join` refuses absolute paths, drive letters, UNC prefixes and `..`, and confirms the
+  resolved path stays inside the backup folder.
+- Long paths get the `\\?\` prefix on Windows.
+
+## Network
+
+- PhotoVault talks only to Apple, through icloudpd. No third-party cloud, no telemetry, no
+  router changes.
+- The GUI and the background worker communicate through the database (a commands table and a
+  status table), so there is no listening port.
+- The one exception: with a download speed limit set, a throttling tunnel proxy listens on
+  **127.0.0.1 only**, on a random port, **only while a backup runs**, and only tunnels to Apple
+  hosts on port 443 (everything else gets 403). Traffic stays TLS end to end.
+- The connectivity check opens a TCP connection to www.icloud.com:443 (no data sent).
+
+## Database
+
+The database holds no secrets. It does hold filenames, capture dates and your Apple ID, so it
+lives in your user profile. The database snapshot saved inside an account's backup folder
+holds only that account's records, never another account's. Windows' per-user permissions
+protect it; BitLocker is recommended for full-disk protection.
+
+## Files
+
+- Originals are never modified: thumbnails and camera-model reads open files read-only, and
+  icloudpd is never asked to write EXIF data.
+- Nothing is overwritten: icloudpd keeps existing files; PhotoVault's own copies use
+  no-overwrite renames.
+- Nothing is deleted: damaged copies go to `Quarantine\`, changing folders leaves the old
+  folder, and uninstall keeps the backup folder and the database.

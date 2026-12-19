@@ -1,0 +1,10 @@
+[project]
+name = "photovault"
+version = "1.0.0"
+description = "Private iCloud Photos to Windows backup"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -n auto"
