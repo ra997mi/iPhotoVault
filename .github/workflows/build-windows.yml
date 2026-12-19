@@ -27,6 +27,19 @@ jobs:
           path: |
             dist/iPhotoVault-Setup-*.exe
             dist/iPhotoVault-*-portable.zip
+      - name: Sign the checksum file (updates refuse unsigned releases)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $req = (Select-String -Path requirements.txt -Pattern '^cryptography==').Line.Split('#')[0].Trim()
+          python -m pip install --quiet $req
+          python scripts/sign_release.py dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The key in app/updates/keys.py must accept this signature, or no copy could update.
+          python -c "import sys, pathlib; from app.updates.verify import verify_sums; d = pathlib.Path('dist'); verify_sums((d / 'SHA256SUMS.txt').read_bytes(), (d / 'SHA256SUMS.txt.sig').read_text('ascii')); print('Signature matches PUBLIC_KEYS.')"
+          if ($LASTEXITCODE -ne 0) { Write-Error "UPDATE_SIGNING_KEY does not match PUBLIC_KEYS in app/updates/keys.py"; exit 1 }
       - name: Release notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -47,3 +60,5 @@ jobs:
           files: |
             dist/iPhotoVault-Setup-*.exe
             dist/iPhotoVault-*-portable.zip
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig

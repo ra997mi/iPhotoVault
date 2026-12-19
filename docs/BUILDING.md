@@ -28,6 +28,19 @@ runs when started by hand (Actions > tests > Run workflow).
   desktop shortcut, optional start-at-sign-in task, and an uninstaller that asks whether to
   remove iPhotoVault's own data (No by default) and never deletes backup folders.
 
+## Signing updates
+The app installs an update only if the release's `SHA256SUMS.txt` is signed with the
+update key and the Setup's SHA-256 matches it. A tagged release therefore fails unless
+the signing key is set up. Once, before the first release with the updater:
+1. Run `python scripts\make_update_key.py`. It prints a private and a public key and saves
+   nothing.
+2. Store the private key as the repository secret `UPDATE_SIGNING_KEY` (Settings > Secrets
+   and variables > Actions) and keep a copy offline. Never commit it.
+3. Put the public key into `PUBLIC_KEYS` in `app\updates\keys.py` and commit that.
+
+If the private key is ever lost, make a new pair, add the new public key next to the old
+one, and release; people on older versions install that release by hand once.
+
 ## Updating icloudpd
 1. Read its changelog for changed options or messages.
 2. Update the pin in `requirements.txt`, the version and wheel SHA-256 in

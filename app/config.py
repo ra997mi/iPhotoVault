@@ -89,6 +89,7 @@ class Settings:
     notify_backup_completed: bool = True
     notify_new_media: bool = False
     notify_problems: bool = True
+    check_for_updates: bool = True         # look for a newer release once a day
     log_level: str = "INFO"
     # GUI-only preference: the account the window shows (0 = none chosen yet)
     selected_account_id: int = 0

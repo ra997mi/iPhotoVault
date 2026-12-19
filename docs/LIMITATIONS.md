@@ -109,3 +109,14 @@ Last reviewed: 18 December 2026, against icloudpd 1.36.2 (source and Windows bui
     moving part of Live Photos is not played.
 30. **Advanced Data Protection:** Apple allows this kind of access only while "Access iCloud
     Data on the Web" is turned on for the account.
+
+## Updates
+
+31. **Installed copies only.** The portable zip and copies run from source are not updated in
+    place; the portable copy offers a Download link to the release page.
+32. **Updates come from GitHub.** Without access to github.com no update is found or
+    installed. The check is skipped quietly and tried again later.
+33. **Versions before 1.1.0 have no updater.** Install 1.1.0 by hand once.
+34. **A Setup that fails is not retried by itself.** If the silent install does not finish
+    (a file in use, antivirus, a full disk), iPhotoVault shows "The update did not finish
+    installing" at its next start; click Try again, or install the Setup by hand.

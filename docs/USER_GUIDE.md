@@ -88,6 +88,21 @@ Photos and Videos tabs of My Backup, and the details panel says "Hidden in iClou
 Windows notifications for: backup complete, new photos, sign-in needed, download failures,
 drive almost full, drive unavailable, internet lost, backup resumed. Choose which in Settings.
 
+## Updates
+Once a day iPhotoVault asks GitHub whether a newer version exists (only the version number
+it runs is sent). When there is one, Home shows **iPhotoVault X.Y.Z is available**:
+- **What's new** shows that version's notes.
+- **Update now** installs it. If a backup is running you choose: update when it finishes, or
+  stop it and update now. The update carries on in the background even if you close the
+  window; iPhotoVault closes for a moment and opens again. Your accounts, settings, saved
+  passwords and backups are not touched. **Cancel update** stops it while it is waiting or
+  downloading.
+- **Not now** hides the banner until the next version.
+
+About > **Check for updates** checks at once. Settings > Windows > **Check for updates
+automatically** turns the daily check off. The portable zip is not updated in place: it
+offers **Download**, which opens the release page.
+
 ## Accounts
 PhotoVault can back up several people's iCloud libraries, for example your family's. Each
 account has its own backup folder and its own saved password.

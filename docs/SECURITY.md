@@ -69,6 +69,22 @@ Every forbidden option has its own test.
   hosts on port 443 (everything else gets 403). Traffic stays TLS end to end.
 - The connectivity check opens a TCP connection to www.icloud.com:443 (no data sent).
 
+## Updates
+- Checking sends one HTTPS request to `api.github.com` for the latest release of
+  `ra997mi/iPhotoVault`, with `User-Agent: iPhotoVault/<version>`. Nothing about you, your
+  accounts or your files is sent.
+- Only release files under `https://github.com/ra997mi/iPhotoVault/releases/download/` are
+  used. The release's `SHA256SUMS.txt` must carry an Ed25519 signature made with the update
+  key; the public key is built into the app (`app/updates/keys.py`), the private key exists
+  only as a GitHub Actions secret and offline. The installer's name must match the offered
+  version and its SHA-256 must match the signed list. Anything else: the download is deleted
+  and nothing runs.
+- Nothing is installed without a click on Update now. The installer runs per user (no admin)
+  with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1` from
+  `%LOCALAPPDATA%\PhotoVault\Temp\Updates`.
+- No listening port is opened; the window and the background backup talk through the
+  database as for everything else.
+
 ## Database
 
 The database holds no secrets. It does hold filenames, capture dates and your Apple ID, so it

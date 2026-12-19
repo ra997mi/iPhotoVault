@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlain
 
 from app import __version__
 from app.gui.icons import draw_icon
+from app.gui.update_banner import UpdateBanner
 from app.gui.widgets import Card, Page, human_time, label, open_path
 from app.services.devices import scan_camera_models
 
@@ -195,6 +196,17 @@ class AboutPage(Page):
         diag_row.addStretch(1)
         card.body.addLayout(diag_row)
         self.content.addWidget(card)
+        upd = Card()
+        self.update_line = label("Updates: not checked yet", sub=True)
+        self.check_button = QPushButton("Check for updates")
+        self.check_button.clicked.connect(self._check_updates)
+        upd_row = QHBoxLayout()
+        upd_row.addWidget(self.update_line, 1)
+        upd_row.addWidget(self.check_button)
+        upd.body.addLayout(upd_row)
+        self.update_banner = UpdateBanner(win)
+        upd.body.addWidget(self.update_banner)
+        self.content.addWidget(upd)
         lic = Card()
         lic.body.addWidget(label("Open-source components", wrap=False))
         lic.body.addWidget(label(
@@ -221,6 +233,22 @@ class AboutPage(Page):
         self.content.addWidget(lim)
         self.content.addStretch(1)
         threading.Thread(target=self._detect_engine, daemon=True).start()
+
+    def _check_updates(self) -> None:
+        from app.workers.launcher import ensure_worker_running
+        ensure_worker_running(self.win.client)
+        self.win.client.send("check_updates")
+        self.update_line.setText("Updates: checking…")
+
+    def refresh(self, state: dict) -> None:
+        self.update_banner.refresh(state)
+        error, when = state.get("update_check_error"), state.get("update_checked_at")
+        if error:
+            self.update_line.setText(f"Updates: could not check ({error})")
+        elif when:
+            self.update_line.setText(f"Updates: checked {human_time(when)}")
+        elif self.update_line.text() != "Updates: checking…":
+            self.update_line.setText("Updates: not checked yet")
 
     def _copy_diagnostics(self) -> None:
         from PySide6.QtWidgets import QApplication

@@ -25,6 +25,7 @@ class Kind(str, enum.Enum):
     DESTINATION_UNAVAILABLE = "destination_unavailable"
     OFFLINE = "offline"
     RESUMED = "resumed"
+    UPDATE_AVAILABLE = "update_available"   # also "update not installed"
 
 
 PROBLEMS = {Kind.AUTH_EXPIRED, Kind.DOWNLOAD_FAILED, Kind.STORAGE_LOW,
@@ -61,6 +62,8 @@ class FilteredNotifier:
             return s.notify_backup_completed
         if kind == Kind.NEW_MEDIA:
             return s.notify_new_media
+        if kind == Kind.UPDATE_AVAILABLE:
+            return True
         return s.notify_problems
 
     def notify(self, kind: Kind, title: str, message: str) -> None:

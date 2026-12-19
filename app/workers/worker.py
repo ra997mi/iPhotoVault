@@ -31,6 +31,7 @@ from app.services.app_context import AppContext, adopt_current_account
 from app.services.errors import MESSAGES, Outcome
 from app.services.sync_engine import SyncEngine, SyncMode, SyncResult
 from app.storage.atomic import cleanup_stale_temp_files
+from app.updates.agent import UpdateAgent
 from app.workers.ipc import WorkerChannel
 from app.workers.locks import FileLock
 
@@ -81,7 +82,8 @@ class WorkerService:
     def __init__(self, ctx: AppContext, *, notifier: Notifier | None = None,
                  engine: IcloudpdInfo | None = None,
                  online_check: Callable[[], bool] = default_online_check,
-                 clock: Callable[[], float] = time.time, startup_delay_s: float = 60) -> None:
+                 clock: Callable[[], float] = time.time, startup_delay_s: float = 60,
+                 updates: UpdateAgent | None = None) -> None:
         self.ctx = ctx
         self.channel = WorkerChannel(ctx.db)
         self._notify_target = notifier or LogNotifier()
@@ -112,6 +114,9 @@ class WorkerService:
         self._message = ""
         self._last_auth_check = 0.0
         self._seed_schedulers(startup_delay_s)
+        self.updates = updates or UpdateAgent(
+            ctx, self.channel, lambda title, text: self.notifier.notify(Kind.UPDATE_AVAILABLE, title, text),
+            clock=clock)
 
     # ------------------------------------------------------------- setup
     @property
@@ -189,6 +194,7 @@ class WorkerService:
             # Started on another thread (e.g. by the tray app): use a connection of our own.
             own_ctx = self.ctx = self.ctx.clone_for_thread()
             self.channel = WorkerChannel(self.ctx.db)
+            self.updates.rebind(self.ctx, self.channel)
         log.info("Background worker started (pid %s)", os.getpid())
         try:
             folders = {r["backup_folder"] for r in self.ctx.accounts.configured()}
@@ -196,6 +202,7 @@ class WorkerService:
             for folder in sorted(f for f in folders if f):
                 if os.path.isdir(folder):
                     cleanup_stale_temp_files(folder, (".pvpart", ".pvtmp"))
+            self.updates.cleanup_leftovers()
             while not self.shutdown_requested.is_set():
                 try:
                     self.tick()
@@ -220,6 +227,7 @@ class WorkerService:
         self._apply_settings()
         self._collect_finished()
         self._check_auth_recovered()
+        self._update_step()
         if not self.busy and not self.shutdown_requested.is_set():
             nxt = self._next_run()
             if nxt is not None:
@@ -231,9 +239,21 @@ class WorkerService:
                 self._not_configured()
         self._publish()
 
+    def _update_step(self) -> None:
+        """The updater: it may ask to stop the running backup (the user chose "update now")
+        and, once Setup is started, for the worker to exit so Setup can replace it."""
+        self.updates.tick(self.busy)
+        if self.updates.wants_backup_stopped() and self.busy:
+            self.stop_current()
+        if self.updates.exit_requested:
+            self.request_shutdown()
+
     def _next_run(self) -> tuple[int, SyncMode, bool] | None:
         """(account_id, mode, manual) of the backup to run next: a queued request first,
-        then the first due, unblocked schedule in position order. Changes nothing."""
+        then the first due, unblocked schedule in position order. Changes nothing.
+        Nothing starts while an update is pending."""
+        if self.updates.holds_backups():
+            return None
         if self._queue:
             account_id, mode = self._queue[0]
             return account_id, mode, True
@@ -281,6 +301,13 @@ class WorkerService:
                 self._apply_settings()
             elif cmd == "shutdown":
                 self.request_shutdown()
+            elif cmd == "check_updates":
+                self.updates.check_now()
+            elif cmd == "install_update":
+                result = self.updates.request_install(str(payload.get("version", "")),
+                                                      bool(payload.get("stop_backup")))
+            elif cmd == "cancel_update":
+                self.updates.cancel()
             else:
                 result = "unknown"
             self.channel.complete(cid, result)

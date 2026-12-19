@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QProgressBar, Q
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from app.database.repositories import SyncRepository
+from app.gui.update_banner import UpdateBanner
 from app.gui.modern import HeroCard, ProgressRing, RecentStrip, add_shadow
 from app.gui.widgets import (Page, StatCard, StatusDot, human_bytes, human_time, label,
                              open_path)
@@ -33,6 +34,8 @@ class DashboardPage(Page):
     def __init__(self, win) -> None:
         super().__init__("Home", "Your iCloud Photos backup at a glance.")
         self.win = win
+        self.update_banner = UpdateBanner(win)       # shown only when a new version exists
+        self.content.addWidget(self.update_banner)
 
         banner = HeroCard()
         outer = QHBoxLayout(banner)
@@ -228,6 +231,7 @@ class DashboardPage(Page):
             open_path(folder)
 
     def refresh(self, state: dict) -> None:
+        self.update_banner.refresh(state)
         ctx = self.win.ctx
         s = ctx.settings
         alive = self.win.client.is_alive()

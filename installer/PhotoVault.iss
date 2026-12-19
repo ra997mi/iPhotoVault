@@ -53,6 +53,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\PhotoVault.exe"; Tasks: deskt
 Filename: "{app}\photovault-cli.exe"; Parameters: "--init"; Flags: runhidden waituntilterminated
 Filename: "{app}\photovault-cli.exe"; Parameters: "--register-startup"; Flags: runhidden waituntilterminated; Tasks: startup
 Filename: "{app}\PhotoVault.exe"; Description: "Open iPhotoVault"; Flags: nowait postinstall skipifsilent
+; after an update started by the app (Setup /VERYSILENT ... /RELAUNCH=1): reopen it
+Filename: "{app}\PhotoVault.exe"; Parameters: "--gui"; Flags: nowait; Check: IsRelaunch
 
 [UninstallRun]
 Filename: "{app}\photovault-cli.exe"; Parameters: "--stop-worker"; Flags: runhidden waituntilterminated; RunOnceId: "StopWorker"
@@ -65,6 +67,11 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/IM PhotoVault.exe /T"; Flags: runh
 ; Your backup folders and the photos and videos in them are never touched.
 
 [Code]
+function IsRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;

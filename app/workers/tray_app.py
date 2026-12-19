@@ -51,6 +51,8 @@ class WorkerThread(QThread):
 
 def tray_status(state: dict) -> str:
     """One line for the tray: who is being backed up, or who needs attention."""
+    if state.get("update_progress"):
+        return f"Updating to {(state.get('update_pending') or {}).get('version', '')}".strip()
     accounts = state.get("accounts") or []
     running = next((a for a in accounts if a.get("status") == "syncing"), None)
     need = [a.get("name") or a.get("apple_id", "") for a in accounts
@@ -127,6 +129,7 @@ def run_tray(ctx) -> int:
 
     pause_action.triggered.connect(toggle_pause)
     tray.activated.connect(lambda reason: spawn(gui_argv()) if opens_window(reason) else None)
+    tray.messageClicked.connect(lambda: spawn(gui_argv()))   # e.g. "a new version is available"
 
     icons = {"auth_expired": QSystemTrayIcon.MessageIcon.Warning,
              "download_failed": QSystemTrayIcon.MessageIcon.Warning,

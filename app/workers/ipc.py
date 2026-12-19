@@ -15,7 +15,8 @@ from app.database.connection import Database, utc_now
 
 COMMANDS = {"sync_now", "full_scan", "retry_failed", "rescan", "verify", "albums",
             "pause", "resume", "stop", "restart", "reload_settings", "accounts_changed",
-            "auth_changed", "shutdown"}
+            "auth_changed", "shutdown", "check_updates", "install_update",
+            "cancel_update"}
 HEARTBEAT_STALE_S = 20
 
 

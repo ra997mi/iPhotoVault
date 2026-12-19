@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
                                QMainWindow, QPushButton, QStackedWidget, QStatusBar, QVBoxLayout,
                                QWidget)
 
-from app import DISPLAY_NAME
+from app import DISPLAY_NAME, __version__
 from app.gui import theme
 from app.gui.icons import app_icon
 from app.gui.navigation import AccountCard, Section
@@ -25,6 +25,7 @@ from app.gui.thumbnails import ThumbnailProvider
 from app.gui.windows_look import animations_enabled, fade_in, install_title_bars, style_title_bar
 from app.gui.widgets import StatusDot
 from app.services.app_context import adopt_current_account
+from app.updates.release import parse_version
 from app.workers.ipc import WorkerClient
 
 # Sidebar: (key, label, Segoe Fluent Icons glyph, tabs). An entry with tabs shows several
@@ -47,6 +48,20 @@ def account_label(row) -> str:
     name = (row["display_name"] or "").strip()
     return f"{name} ({row['account_identifier']})" if name else row["account_identifier"]
 
+
+
+def _update_stage(state: dict) -> str | None:
+    progress = state.get("update_progress")
+    return progress.get("stage") if isinstance(progress, dict) else None
+
+
+def _installing_newer(state: dict) -> bool:
+    """The pending update is a newer version than this copy (not one that just finished)."""
+    pending = state.get("update_pending")
+    version = pending.get("version") if isinstance(pending, dict) else None
+    want = parse_version("v" + version) if isinstance(version, str) else None
+    have = parse_version("v" + __version__)
+    return want is not None and have is not None and want > have
 
 class GuiWorkerClient(WorkerClient):
     """Commands from buttons never raise into Qt: problems show in the status bar."""
@@ -163,7 +178,11 @@ class MainWindow(QMainWindow):
         self._fill_account_card()
         self._paint_nav_icons()
 
-        self._show_asked = self.client.state().get(SHOW_WINDOW)
+        first_state = self.client.state()
+        self._show_asked = first_state.get(SHOW_WINDOW)
+        # "installing" left over from before this window opened (the update just finished,
+        # or it failed) never closes the window: only a change to it seen while open does.
+        self._update_stage = _update_stage(first_state)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.refresh)
@@ -297,8 +316,11 @@ class MainWindow(QMainWindow):
         for t in self.findChildren(QTimer):
             t.stop()
         try:
-            if not self.ctx.settings.minimize_to_tray:
-                self.client.send("shutdown")   # user chose: no background backup after closing
+            state = self.client.state()
+            updating = state.get("update_pending") or state.get("update_progress")
+            if not self.ctx.settings.minimize_to_tray and not updating:
+                # user chose: no background backup after closing (an update still finishes)
+                self.client.send("shutdown")
         except Exception:
             pass
         self.thumbs.pool.waitForDone(3000)
@@ -325,6 +347,11 @@ class MainWindow(QMainWindow):
                else "Background backup is not running - backups happen only while it runs")
         self.worker_dot.setToolTip(tip)
         self.worker_dot.setAccessibleName(tip)
+        stage = _update_stage(state)
+        previous, self._update_stage = self._update_stage, stage
+        if stage == "installing" and previous != "installing" and _installing_newer(state):
+            self.close()                     # Setup replaces iPhotoVault and reopens it
+            return
         page = self.current_page()
         if hasattr(page, "refresh"):
             page.refresh(state)

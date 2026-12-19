@@ -4,6 +4,7 @@ PySide6-Addons==6.12.1       # QtMultimedia only (video playback on the iCloud p
 keyring==25.7.0              # Windows Credential Manager
 Pillow==13.0.0               # thumbnails, camera models
 pi-heif==1.4.0               # HEIC/HEIF thumbnails (decode only: no GPL x265 encoder)
+cryptography==51.0.1       # Ed25519: proves update downloads are the owner's build
 # iCloud viewer: runtime needs of the vendored pyicloud_ipd (app/vendor, icloudpd v1.36.2)
 requests==2.34.2
 srp==1.0.22

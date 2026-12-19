@@ -12,6 +12,10 @@ engine, PyInstaller + Inno Setup for the installer.
 - Git history was restarted at 1.0.0 (one commit, on main and develop). GitHub Actions:
   `tests` runs only by hand; a `v*` tag runs `build-windows` (tests, build, release).
   Windows only - no Linux CI.
+- **Updater: built for 1.1.0 (not released).** `app/updates/` (worker side) and
+  `app/gui/update_banner.py`. Before the first release: put the public key in
+  `app/updates/keys.py` (the release build fails while it does not match the
+  `UPDATE_SIGNING_KEY` secret). Not yet tested end to end with a real Setup.
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback
@@ -27,6 +31,10 @@ engine, PyInstaller + Inno Setup for the installer.
   `include_hidden_in_backups`, default on); see LIMITATIONS #17.
 
 ## Rules - keep these
+- Updates (`app/updates/`): install only after the user's click, only a Setup whose SHA-256 is
+  in a SHA256SUMS.txt signed with a key in `app/updates/keys.py` (Ed25519; private key = GitHub
+  secret `UPDATE_SIGNING_KEY`, never in the repo). The worker checks and installs; the window
+  only shows state and sends `check_updates` / `install_update` / `cancel_update`.
 - Never delete anything from iCloud. Never pass icloudpd options that delete, listen on the
   network, carry secrets or modify originals. `app/security/icloudpd_guard.py` enforces this;
   extend it when icloudpd adds options.
