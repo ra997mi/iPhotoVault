@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0
+## 1.1.0 (2026-12-20)
 - **Updates.** Once a day iPhotoVault checks GitHub for a newer version (Settings > Windows >
   "Check for updates automatically"; About > "Check for updates"). Home shows "iPhotoVault X.Y.Z
   is available" with What's new, Update now and Not now. After Update now, the background
