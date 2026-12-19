@@ -4,18 +4,18 @@ Windows 10/11 desktop app (shown as **iPhotoVault**) that backs up iCloud Photos
 to local or external storage. Python 3.12+, PySide6, SQLite, icloudpd 1.36.2 as the download
 engine, PyInstaller + Inno Setup for the installer.
 
-## Status (1.0.0)
-- All 10 milestones from the original brief are implemented; 433 tests (2 skip on Windows:
-  Linux-only checks), about 6-7 minutes. Builds and passes all tests on Windows 11.
-- NOT yet done: full testing against a real Apple account (only with the owner's go-ahead).
+## Status (1.1.0, released 2026-12-20)
+- All 10 milestones from the original brief are implemented; 521 tests (2 skip on Windows:
+  Linux-only checks), about 7 minutes. Builds and passes all tests on Windows 11.
+- Tested by the owner with a real Apple account (sign-in, 2FA, backups). Further real-account
+  tests only with the owner's go-ahead.
   Manual checks still open: Task Scheduler, tray/notifications, installer.
 - Git history was restarted at 1.0.0 (one commit, on main and develop). GitHub Actions:
   `tests` runs only by hand; a `v*` tag runs `build-windows` (tests, build, release).
   Windows only - no Linux CI.
-- **Updater: built for 1.1.0 (not released).** `app/updates/` (worker side) and
-  `app/gui/update_banner.py`. Before the first release: put the public key in
-  `app/updates/keys.py` (the release build fails while it does not match the
-  `UPDATE_SIGNING_KEY` secret). Not yet tested end to end with a real Setup.
+- **Updater: released in 1.1.0.** `app/updates/` (worker side) and `app/gui/update_banner.py`.
+  The public key is in `app/updates/keys.py`; the release build fails while it does not match
+  the `UPDATE_SIGNING_KEY` secret. Not yet tested end to end (needs a release after 1.1.0).
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback

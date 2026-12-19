@@ -77,12 +77,12 @@ Last reviewed: 18 December 2026, against icloudpd 1.36.2 (source and Windows bui
 21. **Video thumbnails** need ffmpeg. Without it, videos show a placeholder tile (they still
     open in your normal player).
 
-## This build (1.0.0)
+## This build (1.1.0)
 
-22. **Not yet fully tested against a real iCloud account.** Every iCloud interaction is
-    tested against a simulated icloudpd that reproduces the real program's messages, prompts
-    and file behaviour. Keep another copy of your photos until you have checked your own
-    backup (open some photos and videos, and compare the counts with iCloud).
+22. **Tested with one real iCloud account.** Sign-in, two-step verification and backups were
+    tried with a real Apple account; the automated tests use a simulated icloudpd that
+    reproduces the real program's messages, prompts and file behaviour. Libraries differ, so
+    check your own backup (open some photos and videos, and compare the counts with iCloud).
 23. **Windows only.** The automated tests run on Windows 11 (Python 3.12 and 3.13). Parts
     that need a person are checked by hand: the tray icon and notifications, Task Scheduler
     registration and the installer.

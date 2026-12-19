@@ -4,10 +4,10 @@ Private backup of iCloud Photos (photos, videos, Live Photos, RAW, edits) to a W
 PC or an external drive. No Mac, no iPhone app, no third-party cloud. Nothing is ever deleted
 from iCloud, and nothing on your disk is overwritten.
 
-> **Version 1.0.0.** All features are built and covered by 433 automated tests against a
-> simulated iCloud; it builds and passes them on Windows 11. It has **not yet been fully tested
-> against a real Apple account** - keep another copy of your photos until you have checked
-> your own backup. Read `docs/LIMITATIONS.md`.
+> **Version 1.1.0.** All features are built and covered by 521 automated tests against a
+> simulated iCloud; it builds and passes them on Windows 11. It has also been tested with a
+> real Apple account (sign-in, two-step verification and backups). As with any backup, open
+> some of your own photos and videos before you rely on it. Read `docs/LIMITATIONS.md`.
 
 | Home | My Backup | Settings (dark) |
 |---|---|---|
@@ -24,7 +24,7 @@ file is format-checked and SHA-256 hashed before it counts as backed up.
 
 ## Get it
 - Build: `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1`
-  -> `dist\iPhotoVault-Setup-1.0.0.exe` and a portable zip (see `docs/BUILDING.md`), or run the
+  -> `dist\iPhotoVault-Setup-1.1.0.exe` and a portable zip (see `docs/BUILDING.md`), or run the
   **build-windows** GitHub Actions workflow.
 - Then follow `docs/USER_GUIDE.md`.
 
