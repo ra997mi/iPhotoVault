@@ -14,8 +14,9 @@ from app.services.relocation import RelocationError, relocate
 from app.services.sync_engine import SyncMode
 from app.storage.layout import LibraryLayout
 from app.storage.verify import looks_valid
+from app.workers.ipc import WorkerClient
 from tests.test_sync_engine import ctx, library, run  # noqa: E402,F401
-from tests.test_worker import Clock
+from tests.test_worker import Clock, make_worker, tick_until_idle, wctx  # noqa: F401
 
 JPEG = b"\xff\xd8\xff\xe0" + b"j" * 600
 PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 600
@@ -217,3 +218,34 @@ def test_apple_refusing_is_given_hours_not_a_minute(ctx, fake_cloud):
     assert not s.due()
     clock.advance(2 * 3600)
     assert s.due()
+
+
+# ------------------------------------------------ the drive is full
+@pytest.mark.parametrize("error,outcome", [
+    ("OSError: [Errno 28] No space left on device", "disk_full"),
+    ("PermissionError: [WinError 5] Access is denied", "permission_denied")])
+def test_a_full_drive_does_not_start_icloudpd_every_minute(wctx, fake_cloud, error, outcome):
+    """There can be room for the check before the backup but not for the next video. Each try
+    signs in to iCloud and lists the library, so it waits as long as between two backups."""
+    fake_cloud.set(write_error=error)
+    clock = Clock()
+    w = make_worker(wctx, fake_cloud, clock=clock)
+    tick_until_idle(w)
+    assert WorkerClient(wctx.db).state()["last_result"]["outcome"] == outcome
+    calls = len(fake_cloud.calls())
+    for _ in range(5):
+        clock.advance(61)
+        tick_until_idle(w)
+    assert len(fake_cloud.calls()) == calls
+    clock.advance(30 * 60)
+    tick_until_idle(w)
+    assert len(fake_cloud.calls()) > calls
+
+
+def test_a_missing_drive_is_still_looked_for_every_minute():
+    clock = Clock()
+    s = Scheduler(clock=clock)
+    s.record(SyncMode.INCREMENTAL, Outcome.DESTINATION_UNAVAILABLE)
+    assert s.next_run_at - clock() == 60
+    s.record(SyncMode.INCREMENTAL, Outcome.DISK_FULL)     # found before icloudpd was started
+    assert s.next_run_at - clock() == 60

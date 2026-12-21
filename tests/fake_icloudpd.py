@@ -10,6 +10,7 @@ Behaviour is driven by a JSON state file named in FAKE_ICLOUDPD_STATE:
               "hidden": false}],         # hidden: only listed by --album Hidden
   "fail_names": ["IMG_0003.HEIC"], # these downloads fail with a connection error
   "skip": {"IMG_0004.HEIC": "no_original"},  # not saved, with the message in SKIP_LINES
+  "write_error": "",  # every file fails with this error text
   "delay": 0.0,                    # seconds per downloaded file
   "listing_incomplete": false,
   "log": "path",                   # every argv is appended here, one JSON list per line
@@ -165,6 +166,10 @@ def main(argv):
                     print(text, flush=True)
                 if skip == "io_error":
                     log("ERROR", f"Could not download {name}. Please try again later.")
+                continue
+            if state.get("write_error"):          # the drive is full or refuses to be written
+                log("ERROR", f"IOError while writing file to {path}: {state['write_error']}")
+                log("ERROR", f"Could not download {name}. Please try again later.")
                 continue
             if name in state.get("fail_names", []):
                 # the cause, then always this second line (icloudpd's MAX_RETRIES is 0)

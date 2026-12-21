@@ -503,7 +503,7 @@ class WorkerService:
         sch = self.schedulers.get(account_id)
         if sch is not None:
             sch.record(res.mode, res.outcome, needs_full_scan=res.needs_full_scan,
-                       retry_after_s=res.retry_after_s)
+                       retry_after_s=res.retry_after_s, used_icloud=res.job_id is not None)
             if res.outcome in (Outcome.AUTH_REQUIRED, Outcome.AUTH_FAILED):
                 # Stays blocked until a real sign-in sets it back to "authenticated".
                 self.ctx.accounts.set_auth_status(account_id, "expired")

@@ -58,7 +58,9 @@ class Scheduler:
         return SyncMode.INCREMENTAL
 
     def record(self, mode: SyncMode, outcome: Outcome, *, needs_full_scan: bool = False,
-               retry_after_s: int = 0) -> None:
+               retry_after_s: int = 0, used_icloud: bool = False) -> None:
+        """used_icloud: the run got as far as starting icloudpd, so a repeat costs a sign-in
+        and a listing at Apple."""
         now = self.clock()
         ok = outcome in (Outcome.SUCCESS, Outcome.PARTIAL)
         if ok and mode in (SyncMode.FULL, SyncMode.RESCAN, SyncMode.RETRY_FAILED) \
@@ -95,7 +97,10 @@ class Scheduler:
         if outcome in (Outcome.DESTINATION_UNAVAILABLE, Outcome.DISK_FULL,
                        Outcome.PERMISSION_DENIED):
             self.failures += 1
-            self.next_run_at = now + 60      # re-check every minute until the drive is back
+            # Re-check every minute until the drive is back. A drive that only turned out to be
+            # full or read-only during the download would start icloudpd each time.
+            self.next_run_at = now + (self.interval_s if used_icloud and
+                                      outcome != Outcome.DESTINATION_UNAVAILABLE else 60)
             return
         self.failures = 0
         # Missing/damaged files are fetched again soon; failed downloads wait one interval
