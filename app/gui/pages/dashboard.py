@@ -9,15 +9,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from app.database.repositories import SyncRepository
+from app.database.repositories import MediaRepository, SyncRepository
 from app.gui.update_banner import UpdateBanner
 from app.gui.modern import HeroCard, ProgressRing, RecentStrip, add_shadow
 from app.gui.widgets import (Page, StatCard, StatusDot, human_bytes, human_time, label,
-                             open_path)
+                             confirm, open_path)
+from app.services.health import Health, backup_health, plural
 
 STATUS_TEXT = {
     "syncing": ("busy", "Backing up"),
-    "idle": ("good", "Your photos are backed up"),
     "paused": ("warn", "Paused"),
     "auth_required": ("bad", "iCloud sign-in needed"),
     "waiting_network": ("warn", "Waiting for internet"),
@@ -26,16 +26,6 @@ STATUS_TEXT = {
     "error": ("bad", "Last backup had a problem"),
     "stopped": ("idle", "Background backup is not running"),
 }
-
-
-def idle_text(sync: SyncRepository, last_ok, outcome: str | None) -> tuple[str, str]:
-    """What "nothing is running" means for an account's photos."""
-    if sync.has_gap():
-        return "warn", ("Some files could not be downloaded" if outcome == "partial"
-                        else "Last backup did not finish")
-    if last_ok is None:
-        return "idle", "No backup yet"
-    return STATUS_TEXT["idle"]
 
 
 class DashboardPage(Page):
@@ -64,6 +54,11 @@ class DashboardPage(Page):
         self.detail.setObjectName("HeroDetail")
         self.detail.setWordWrap(True)
         text.addWidget(self.detail)
+        self.forget_button = QPushButton("Stop tracking these")
+        self.forget_button.setObjectName("HeroLink")
+        self.forget_button.clicked.connect(self._forget_missing)
+        self.forget_button.hide()
+        text.addWidget(self.forget_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.progress = QProgressBar()        # kept for callers; the ring shows progress
         self.progress.setTextVisible(False)
         self.progress.hide()
@@ -122,7 +117,7 @@ class DashboardPage(Page):
         self.c_total = StatCard("Files backed up")
         self.c_pending = StatCard("Still to download")
         self.c_failed = StatCard("Failed downloads")
-        self.c_last = StatCard("Last successful backup")
+        self.c_last = StatCard("Last backup")
         self.c_next = StatCard("Next automatic backup")
         self.c_speed = StatCard("Download speed")
         detail_cards = [self.c_icloud, self.c_auth, self.c_total, self.c_pending,
@@ -189,6 +184,18 @@ class DashboardPage(Page):
         else:
             self.win.go(action)
 
+    def _forget_missing(self) -> None:
+        media = self.win.ctx.media
+        n = media.count_missing()
+        if n and confirm(self, "Stop tracking missing files",
+                         f"{plural(n, 'file')} that iPhotoVault backed up earlier can no longer be found "
+                         "in the backup folder. Forget them?\n\nNo file is deleted, neither on this PC "
+                         "nor in iCloud. A photo that is still in iCloud is downloaded again by the "
+                         "next full check."):
+            media.forget_missing()
+            self.win.client.send("accounts_changed")      # the worker tells the tray
+            self.refresh(self.win.client.state())
+
     def apply_look(self, palette) -> None:
         """Hero colours and card shadows for the current light or dark palette."""
         dark = palette.name == "dark"
@@ -223,22 +230,13 @@ class DashboardPage(Page):
             finished = last_ok["completed_at"] if last_ok else None
             status = STATUS_TEXT.get(e.get("status"), ("idle", e.get("status") or ""))[1]
             if e.get("status") == "idle":
-                status = idle_text(sync, last_ok, self._outcome(sync))[1]
+                status = backup_health(MediaRepository(self.win.ctx.db, e["id"]), sync).text
             if e.get("queued") and e.get("status") != "syncing":
                 status = "Waiting for its turn"
             for k, v in enumerate([e.get("name") or e.get("apple_id", ""),
                                    human_time(finished) if finished else "Never", status]):
                 self.accounts_table.setItem(i, k, QTableWidgetItem(v))
         self.accounts_table.resizeColumnsToContents()
-
-    @staticmethod
-    def _outcome(sync: SyncRepository) -> str | None:
-        """"partial" when the last backup finished but left files behind (also after a restart)."""
-        for job in sync.jobs(10):
-            if job["job_type"] not in ("verify", "albums", "auth"):
-                h = sync.db.query_one("SELECT files_failed FROM sync_history WHERE job_id=?", (job["id"],))
-                return "partial" if h and h["files_failed"] and job["status"] != "cancelled" else None
-        return None
 
     def _open_folder(self) -> None:
         folder = self.win.ctx.settings.backup_folder
@@ -264,6 +262,7 @@ class DashboardPage(Page):
         last = (mine.get("last_result") if mine else state.get("last_result")) or {}
         detail = (mine or state).get("message", "")
         nxt = (mine if mine and "next_run_at" in mine else state).get("next_run_at")
+        health = Health("idle", "")
         account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
         # Two switches: Settings > Back up automatically (all accounts) and the account's own
         # "Include in automatic backups". next_run_at is the worker's next run over the
@@ -287,11 +286,14 @@ class DashboardPage(Page):
                 detail += f" · {prog['current']}"
         elif status == "idle":
             last_ok = ctx.sync.last_successful()
-            kind, text = idle_text(ctx.sync, last_ok, self._outcome(ctx.sync))
+            health = backup_health(ctx.media, ctx.sync)
+            kind, text = health.kind, health.text
             when = human_time(last_ok["completed_at"]) if last_ok else "not yet"
             plan = (auto_off if not auto else f"next {human_time(nxt)}" if nxt else
                     "next after the backup that is running now")
             detail = f"Last backup {when} · {plan}"
+            if health.hint:
+                detail = f"{health.hint}\n{detail}"
         elif status == "stopped":
             detail = "Backups only run while the background worker is running. It starts automatically when you sign in to Windows."
         if mine and mine.get("queued") and status != "syncing" and alive:
@@ -306,6 +308,9 @@ class DashboardPage(Page):
                             .get(kind, "idle"), None)
         self.headline.setText(text)
         self.detail.setText(detail)
+        # Not while a full scan that may still bring them back is waiting to run.
+        self.forget_button.setVisible(health.can_forget and kind != "busy" and
+                                      ctx.account_id not in (state.get("full_needed") or []))
 
         paused = state.get("paused", False) or status == "paused"
         action = {"auth_required": ("Sign in", "account"), "not_configured": ("Set up", "_setup"),
@@ -342,8 +347,7 @@ class DashboardPage(Page):
             self.c_pending.set(f"≈ {pending:,}", f"of {int(expected):,} items in iCloud")
         else:
             self.c_pending.set("—", "known during a full scan")
-        by_status = ctx.media.counts_by_status()
-        failed_now = by_status.get("failed", 0) + by_status.get("missing", 0)
+        failed_now = ctx.media.count_missing()
         self.c_failed.set(f"{last.get('failed', 0) + failed_now:,}", "retried automatically")
         self.b_retry.setVisible(failed_now + last.get("failed", 0) > 0)
         self.c_used.set(human_bytes(ctx.media.total_bytes_stored()))

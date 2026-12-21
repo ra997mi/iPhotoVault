@@ -66,10 +66,18 @@ def _same_size(new: Path, row) -> bool:
         return False
 
 
-def use_folder(ctx, new: str | Path) -> None:
-    """Make `new` the backup folder. The caller has checked that it may be used."""
-    LibraryLayout(Path(new)).mark_as_backup()
+def use_folder(ctx, new: str | Path, account_id: int | None) -> None:
+    """Make `new` the backup folder. The caller has checked that it may be used.
+    Recorded files that are not in it are missing from now on, until a backup brings them."""
+    new = Path(new)
+    absent = [r["id"] for r in ctx.media.completed_for_account(account_id) if not _same_size(new, r)] \
+        if account_id is not None else []
+    LibraryLayout(new).mark_as_backup()
     ctx.settings_service.update(backup_folder=str(new))
+    if absent:
+        ctx.media.mark_all_missing(absent, "Not in the new backup folder yet")
+        ctx.sync.request_full_scan(account_id, "The backup folder was changed. The next backup "
+                                               "looks for everything that is not in it.")
 
 
 def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event | None = None,
@@ -147,7 +155,7 @@ def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event
             log.error("Relocation incomplete: %d file(s) failed", len(res.failures))
             return res   # do not switch: the old folder stays the active backup
 
-    use_folder(ctx, new)
+    use_folder(ctx, new, account_id)
     res.switched = True
     log.info("Backup folder changed (copied %d files, %d already present)", res.copied, res.skipped)
     return res

@@ -31,6 +31,7 @@ from app.notifications.notifier import FilteredNotifier, Kind, LogNotifier, Noti
 from app.scheduler.schedule import Scheduler
 from app.services.app_context import AppContext, adopt_current_account
 from app.services.errors import MESSAGES, Outcome
+from app.services.health import backup_health
 from app.services.sync_engine import SyncEngine, SyncMode, SyncResult
 from app.storage.atomic import cleanup_stale_temp_files
 from app.updates.agent import UpdateAgent
@@ -158,8 +159,16 @@ class WorkerService:
                              "name": row["display_name"] or row["account_identifier"],
                              "apple_id": row["account_identifier"]}
         self._accounts = accounts
+        for aid in accounts:
+            self._update_health(aid)
         self._queue = deque(q for q in self._queue if q[0] in self.schedulers)
         self._asked = {aid: m for aid, m in self._asked.items() if aid in self.schedulers}
+
+    def _update_health(self, account_id: int) -> None:
+        """Counts every record, so it is only done when something can have changed."""
+        h = backup_health(MediaRepository(self.ctx.db, account_id),
+                          SyncRepository(self.ctx.db, account_id))
+        self._accounts[account_id]["health"] = {"kind": h.kind, "text": h.text}
 
     def _new_scheduler(self, row, delay_s: float) -> Scheduler:
         sch = Scheduler(clock=self.clock)
@@ -512,6 +521,7 @@ class WorkerService:
             "account_id": account_id}
         if account_id in self._accounts:
             self._accounts[account_id]["last_result"] = last_result
+            self._update_health(account_id)
         self.channel.publish(last_result=last_result)
         if self._restart_after:
             self._restart_after = False
@@ -610,7 +620,8 @@ class WorkerService:
                     status = "auth_required"
             out.append({"id": account_id, "name": info["name"], "apple_id": info["apple_id"],
                         "status": status, "message": info["message"],
-                        "last_result": info["last_result"], "queued": account_id in queued,
+                        "last_result": info["last_result"], "health": info["health"],
+                        "queued": account_id in queued,
                         "next_run_at": self._next_run_of(account_id)})
         return out
 

@@ -27,7 +27,8 @@ from typing import Callable
 
 from app.config import ACCOUNT_FIELDS
 from app.database.connection import Database, utc_now
-from app.database.repositories import UNAVAILABLE_PREFIX, AccountRepository, SettingsRepository
+from app.database.repositories import (UNAVAILABLE_PREFIX, UNREADABLE_PREFIX, AccountRepository,
+                                       SettingsRepository)
 from app.downloader.indexer import IndexResult, LibraryIndexer
 from app.downloader.live_recorder import LiveRecorder
 from app.downloader.process import IcloudpdProcess
@@ -36,6 +37,7 @@ from app.icloud.locator import IcloudpdInfo, IcloudpdNotFound, locate
 from app.icloud.output_parser import LOG_LINE, Ev, Event, Prompt
 from app.security.credentials import normalize_apple_id
 from app.services.errors import MESSAGES, Outcome
+from app.services.health import plural
 from app.storage.atomic import cleanup_stale_temp_files
 from app.storage.disk import GB, DestinationState, check_destination
 from app.storage.layout import LibraryLayout
@@ -215,6 +217,8 @@ class SyncEngine:
                     self._event(job_id, "warning",
                                 f"{len(idx.unreadable)} file(s) or folder(s) could not be read and were "
                                 f"not checked this time, for example {idx.unreadable[0]}")
+                    for rel in idx.unreadable[:100]:
+                        self._event(job_id, "warning", UNREADABLE_PREFIX + rel)
                 for rel in idx.not_moved[:20]:
                     self._event(job_id, "error", f"{rel} is damaged but could not be moved to "
                                                  "Quarantine. Is it open in another program?")
@@ -246,10 +250,8 @@ class SyncEngine:
             result.outcome = Outcome.CANCELLED
         if result.outcome == Outcome.SUCCESS and result.files_failed:
             result.outcome = Outcome.PARTIAL
-        if result.outcome == Outcome.SUCCESS and result.files_unavailable:
-            n = result.files_unavailable
-            result.message = (f"Backup finished. iCloud could not deliver {n} item{'s' if n > 1 else ''}, "
-                              "which could not be saved. See Activity for details.")
+        if result.outcome == Outcome.SUCCESS:
+            result.message = result.message or _reservations(result)
         result.message = result.message or MESSAGES[result.outcome]
 
         job_status = {Outcome.SUCCESS: "completed", Outcome.PARTIAL: "completed",
@@ -563,6 +565,21 @@ class SyncEngine:
                 except OSError as cleanup_exc:
                     log.warning("Could not remove the unfinished database copy: %s",
                                 cleanup_exc)
+
+
+def _reservations(result: SyncResult) -> str:
+    """What a run that went well still has to say; "" when the backup is complete."""
+    but, idx = [], result.index
+    if n := result.files_unavailable:
+        but.append(f"{plural(n, 'item')} could not be saved, because iCloud has no complete file")
+    if idx and (n := len(idx.missing)):
+        but.append(f"{plural(n, 'file')} {'is' if n == 1 else 'are'} missing from the backup folder")
+    if idx and (n := len(idx.unreadable)):
+        but.append(f"{plural(n, 'file')} could not be read")
+    if not but:
+        return ""
+    what = "Check" if result.mode == SyncMode.VERIFY else "Backup"
+    return f"{what} finished, but {'; '.join(but)}. See Activity for details."
 
 
 def _wait_for(proc: IcloudpdProcess, timeout_s: float, cancel: threading.Event) -> int | None:

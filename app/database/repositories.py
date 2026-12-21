@@ -18,6 +18,8 @@ _HIDDEN_SQL = "lower(substr(replace(m.local_path, '/', '\\'), 1, 7)) = 'hidden\\
 
 # Starts the event of an item that iCloud lists but cannot deliver (see unavailable_items).
 UNAVAILABLE_PREFIX = "Not available in iCloud: "
+# The same for a file (or folder) in the backup that could not be read (see unreadable_files).
+UNREADABLE_PREFIX = "Could not be read: "
 
 
 class IntegrityMismatch(DatabaseError):
@@ -176,6 +178,23 @@ class MediaRepository:
         with self.db.transaction() as c:
             c.execute("UPDATE media SET download_status='missing', verified_at=NULL, last_error=? "
                       "WHERE id=?", (reason, media_id))
+
+    def count_missing(self) -> int:
+        """Files with a record that are not in the backup now, whatever was tried since."""
+        return sum(n for status, n in self.counts_by_status().items() if status != "completed")
+
+    def mark_all_missing(self, media_ids: Iterable[int], reason: str) -> None:
+        with self.db.transaction() as c:
+            c.executemany("UPDATE media SET download_status='missing', verified_at=NULL, last_error=? "
+                          "WHERE id=?", [(reason, i) for i in media_ids])
+
+    def forget_missing(self) -> int:
+        """Drop the records of files that are no longer in the backup. Touches no file."""
+        scope, p = self._scope()
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM media_albums WHERE media_id IN "
+                      f"(SELECT id FROM media WHERE download_status<>'completed'{scope})", p)
+            return c.execute(f"DELETE FROM media WHERE download_status<>'completed'{scope}", p).rowcount
 
     def requeue_missing(self) -> int:
         scope, scope_p = self._scope()
@@ -491,6 +510,27 @@ class SyncRepository:
             f"AND job_type IN ('full_scan','rescan','retry_failed'){scope})",
             (UNAVAILABLE_PREFIX + "%", *p, *p))
         return int(row[0])
+
+    def unreadable_files(self) -> int:
+        """Files and folders the last finished run could not read."""
+        scope, p = self._jobs_of_account("job_id")
+        row = self.db.query_one(
+            "SELECT COUNT(*) FROM sync_events WHERE message LIKE ? AND job_id = "
+            f"(SELECT MAX(job_id) FROM sync_history WHERE succeeded=1{scope})",
+            (UNREADABLE_PREFIX + "%", *p))
+        return int(row[0])
+
+    def last_backup_left_files(self) -> bool:
+        """The last backup ran to its end but some files failed."""
+        scope, p = self._scope()
+        row = self.db.query_one(
+            "SELECT j.status, h.files_failed FROM sync_jobs j LEFT JOIN sync_history h ON h.job_id=j.id "
+            f"WHERE j.job_type NOT IN ('verify','albums','auth'){scope} ORDER BY j.id DESC LIMIT 1", p)
+        return bool(row and row["files_failed"] and row["status"] != "cancelled")
+
+    def request_full_scan(self, account_id: int, reason: str) -> None:
+        """Make the next backup a full one (has_gap), also when no worker is running now."""
+        self.set_status(self.create_job("full_scan", account_id), "failed", reason)
 
     def last_successful(self):
         """The last run that looked in iCloud: checking the local library or reading albums

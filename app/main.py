@@ -34,6 +34,7 @@ from app.paths import AppPaths
 from app.security.credentials import CredentialError
 from app.services.account_service import AccountService
 from app.services.app_context import AppContext, bootstrap
+from app.services.health import backup_health
 from app.storage.disk import check_destination
 
 ACTIONS = ("init", "status", "set_backup_folder", "set_apple_id", "save_password",
@@ -145,7 +146,8 @@ def _account_entry(ctx: AppContext, row, accounts: AccountService) -> dict:
             "backup_folder_state": dest.state.value,
             "auth_status": row["auth_status"],
             "password_saved": accounts.has_password(row["account_identifier"]),
-            "last_backup": last["completed_at"] if last else None}
+            "last_backup": last["completed_at"] if last else None,
+            "backup_state": backup_health(scoped.media, scoped.sync).text}
 
 
 def status(ctx: AppContext) -> dict:
@@ -332,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Invalid setting - {problem}", file=sys.stderr)
                     return 2
                 from app.services.relocation import use_folder
-                use_folder(target, args.set_backup_folder)
+                use_folder(target, args.set_backup_folder, target.account_id)
             else:
                 target.settings_service.update(backup_folder=args.set_backup_folder)
         if args.set_apple_id:

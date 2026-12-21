@@ -152,6 +152,8 @@ QPushButton#Tab:checked {{ color: {p.text}; font-weight: 600; border-bottom: 3px
 #HeroDetail {{ color: rgba(255, 255, 255, 0.88); background: transparent; }}
 QPushButton#HeroButton {{ background: white; color: #005FB8; border: none; border-radius: 16px;
                           padding: 8px 18px; font-weight: 600; }}
+QPushButton#HeroLink {{ background: transparent; color: white; border: none; padding: 2px 0;
+                        text-decoration: underline; font-weight: 600; }}
 QPushButton#HeroButton:hover {{ background: #EAF3FC; }}
 #StatGlyph {{ color: {p.accent}; }}
 QToolButton#RecentTile {{ background: {p.card}; border: 1px solid {p.border}; border-radius: 12px; }}

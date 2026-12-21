@@ -119,7 +119,7 @@ def test_cli_status_lists_accounts(tmp_path, memory_store, capsys):
     assert first["backup_folder"] == str(tmp_path / "bk_a")
     assert first["last_backup"] is None
     assert set(first) == {"apple_id", "name", "backup_folder", "backup_folder_state",
-                          "auth_status", "password_saved", "last_backup"}
+                          "auth_status", "password_saved", "last_backup", "backup_state"}
     assert status["apple_id"] == "a@x.com"
     assert status["backup_folder"] == str(tmp_path / "bk_a")
 

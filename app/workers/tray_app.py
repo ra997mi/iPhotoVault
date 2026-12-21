@@ -65,6 +65,10 @@ def tray_status(state: dict) -> str:
         return "Paused"
     if any(a.get("status") == "waiting_network" for a in accounts):
         return "Waiting for the internet"
+    doubt = next((a for a in accounts if (a.get("health") or {}).get("kind", "good") != "good"), None)
+    if doubt:
+        name = f"{doubt.get('name') or doubt.get('apple_id', '')}: " if len(accounts) > 1 else ""
+        return name + doubt["health"]["text"]
     if accounts and "next_run_at" in state and state["next_run_at"] is None:
         return "Automatic backups are off"
     if accounts:
