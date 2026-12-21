@@ -144,3 +144,49 @@ def test_folder_move_keeps_a_deliberate_pause(gctx, qtbot, window, monkeypatch, 
     dialog._start()
     dialog._failed("stopped")
     assert "resume" not in sent
+
+
+def test_no_backup_runs_while_the_folder_is_copied(ctx, tmp_path, fake_cloud):
+    """The tray can start a backup in the middle of a copy: its new photos would stay behind in
+    the old folder. A copy also waits for a backup that is still stopping."""
+    from app.services import relocation
+    from app.services.errors import Outcome
+    from app.workers.locks import FileLock
+    outcomes, calls = [], len(fake_cloud.calls())
+
+    def busy_now(i, total, rel):
+        if not outcomes:
+            def back_up():                  # on its own thread, like the worker's backups
+                c = ctx.clone_for_thread()
+                try:
+                    engine = SyncEngine(c, engine=fake_cloud.engine)
+                    engine.lock_wait_s = 0.2
+                    outcomes.append(engine.run(SyncMode.INCREMENTAL).outcome)
+                finally:
+                    c.close()
+            t = threading.Thread(target=back_up)
+            t.start()
+            t.join(30)
+
+    assert relocate(ctx, str(tmp_path / "New"), copy_existing=True, progress=busy_now).switched
+    assert outcomes == [Outcome.BUSY] and len(fake_cloud.calls()) == calls
+
+    held, done = threading.Event(), threading.Event()
+
+    def backup_still_stopping():
+        lock = FileLock(ctx.session_dir / ".session.lock")
+        assert lock.acquire(5)
+        held.set()
+        done.wait(10)
+        lock.release()
+
+    t = threading.Thread(target=backup_still_stopping)
+    t.start()
+    try:
+        assert held.wait(5)
+        with pytest.raises(RelocationError, match="backup"):
+            relocation.relocate(ctx, str(tmp_path / "Newer"), copy_existing=True, lock_wait_s=0.2)
+    finally:
+        done.set()
+        t.join(10)
+    assert ctx.settings.backup_folder == str(tmp_path / "New")

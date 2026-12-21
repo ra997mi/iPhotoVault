@@ -25,6 +25,7 @@ from app.storage.atomic import atomic_write
 from app.storage.disk import GB, check_destination
 from app.storage.hashing import sha256_file
 from app.storage.layout import LibraryLayout
+from app.workers.locks import FileLock
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +82,22 @@ def use_folder(ctx, new: str | Path, account_id: int | None) -> None:
 
 
 def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event | None = None,
-             progress: Callable[[int, int, str], None] | None = None) -> RelocationResult:
+             progress: Callable[[int, int, str], None] | None = None,
+             lock_wait_s: float = 60) -> RelocationResult:
+    """Change the backup folder, with no backup of this account running meanwhile: its new
+    photos would stay behind in the old folder."""
+    lock = FileLock(ctx.session_dir / ".session.lock")
+    if not lock.acquire(timeout=lock_wait_s):
+        raise RelocationError("A backup or sign-in of this account is still running. Try again "
+                              "when it has stopped.")
+    try:
+        return _relocate(ctx, new_root, copy_existing, cancel, progress)
+    finally:
+        lock.release()
+
+
+def _relocate(ctx, new_root: str, copy_existing: bool, cancel: threading.Event | None,
+              progress: Callable[[int, int, str], None] | None) -> RelocationResult:
     cancel = cancel or threading.Event()
     s = ctx.settings
     old = Path(s.backup_folder) if s.backup_folder else None

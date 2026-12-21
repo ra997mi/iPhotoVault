@@ -114,6 +114,7 @@ class SyncEngine:
         self._engine = engine
         self.on_progress = on_progress or (lambda p: None)
         self.session_lock = FileLock(ctx.session_dir / ".session.lock")
+        self.lock_wait_s = 60.0          # for a sign-in, a stopping backup or a folder copy
         self.progress = SyncProgress()
         self._last_emit = 0.0
         # icloudpd's output is read on its own thread, which must not touch the database
@@ -191,7 +192,7 @@ class SyncEngine:
             if mode in (SyncMode.VERIFY, SyncMode.ALBUMS):
                 pass
             else:
-                if not self.session_lock.acquire(timeout=60):
+                if not self.session_lock.acquire(timeout=self.lock_wait_s):
                     result.outcome = Outcome.BUSY
                 else:
                     try:
@@ -488,7 +489,7 @@ class SyncEngine:
                 cancel: threading.Event, result: SyncResult) -> None:
         """Album membership: list each album against an empty folder so icloudpd prints
         every file path in it, then map those paths onto the backup folder."""
-        if not self.session_lock.acquire(timeout=60):
+        if not self.session_lock.acquire(timeout=self.lock_wait_s):
             return
         try:
             self.progress.phase = "albums"
