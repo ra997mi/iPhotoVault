@@ -74,6 +74,26 @@ def test_idle_says_when_the_last_and_next_backups_are(home):
     assert "Last backup" in page.detail.text() and "next" in page.detail.text().lower()
 
 
+def test_idle_names_the_account_switch_when_only_it_is_off(home, gctx):
+    """Settings > Back up automatically is on, but the account is out of automatic backups:
+    the worker has no next run for it, and Home must say which switch to turn on."""
+    win, page = home
+    gctx.accounts.update_profile(win.ctx.account_id, enabled=0)
+    page.details_button.click()
+    page.refresh({"status": "idle", "next_run_at": "2030-01-01T03:00:00+00:00"})
+    assert "Include in automatic backups" in page.detail.text()
+    assert "next" not in page.detail.text().lower()
+    assert page.c_next.value.text() == "—"
+    assert "this account" in page.c_next.caption.text()
+
+
+def test_idle_says_settings_switch_is_off(home, gctx):
+    win, page = home
+    gctx.settings_service.update(auto_sync=False)
+    page.refresh({"status": "idle"})
+    assert "Settings" in page.detail.text()
+
+
 def test_retry_failed_only_when_something_failed(home, gctx):
     win, page = home
     page.details_button.click()

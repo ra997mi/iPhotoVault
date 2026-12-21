@@ -248,6 +248,17 @@ class DashboardPage(Page):
             prog = {}                        # another account is backing up
         last = (mine.get("last_result") if mine else state.get("last_result")) or {}
         detail = (mine or state).get("message", "")
+        account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
+        # Two switches: Settings > Back up automatically (all accounts) and the account's own
+        # "Include in automatic backups". next_run_at is the worker's next run over the
+        # included accounts only, so it says nothing about an account that is left out.
+        included = bool(account and account["enabled"])
+        auto = s.auto_sync and included
+        if not s.auto_sync:
+            auto_off = "automatic backups are off (Settings)"
+        else:
+            auto_off = ("this account is not in automatic backups (turn on "
+                        "\u201cInclude in automatic backups\u201d on the Account page)")
         if status == "syncing":
             phase = prog.get("phase", "")
             if phase == "verifying":
@@ -262,8 +273,7 @@ class DashboardPage(Page):
             last_ok = ctx.sync.last_successful()
             nxt = state.get("next_run_at")
             when = human_time(last_ok["completed_at"]) if last_ok else "not yet"
-            plan = (f"next {human_time(nxt)}" if nxt and s.auto_sync else
-                    "automatic backups are off")
+            plan = f"next {human_time(nxt)}" if nxt and auto else auto_off
             detail = f"Last backup {when} · {plan}"
         elif status == "stopped":
             detail = "Backups only run while the background worker is running. It starts automatically when you sign in to Windows."
@@ -294,7 +304,6 @@ class DashboardPage(Page):
         self.b_full.setEnabled(alive and status != "syncing")
         self.b_open.setEnabled(bool(s.backup_folder))
 
-        account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
         auth = account["auth_status"] if account else "signed_out"
         self.c_auth.set({"authenticated": "Signed in", "expired": "Expired", "failed": "Failed",
                          "needs_mfa": "Code needed", "authenticating": "Signing in…"}.get(auth, "Signed out"),
@@ -330,8 +339,10 @@ class DashboardPage(Page):
         last_ok = ctx.sync.last_successful()
         self.c_last.set(human_time(last_ok["completed_at"]) if last_ok else "Never")
         nxt = state.get("next_run_at")
-        self.c_next.set(human_time(nxt) if nxt and status not in ("paused", "auth_required") else "—",
-                        f"every {s.sync_interval_minutes} min" if s.auto_sync else "automatic sync off")
+        self.c_next.set(human_time(nxt) if nxt and auto and status not in ("paused", "auth_required")
+                        else "—",
+                        f"every {s.sync_interval_minutes} min" if auto else
+                        "off for this account" if s.auto_sync else "automatic sync off")
         speed = prog.get("speed_bps", 0) if status == "syncing" else 0
         self.c_speed.set(f"{human_bytes(speed)}/s" if speed else "—")
         if self._recent_marker != (ctx.account_id, total):
