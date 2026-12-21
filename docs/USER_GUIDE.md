@@ -29,7 +29,7 @@ The sidebar has six places:
 | iCloud | Look through your iCloud library (look only) |
 | My Backup | The photos, videos and albums on this PC (tabs) |
 | Activity | Every backup run (Backups), and the Logs |
-| Account | Sign-in, backup folder and options of this account; all Apple IDs and cameras |
+| Account | Sign-in, backup folder and options of this account (Account); all Apple IDs and cameras (Devices) |
 | Settings | Settings for every account, Storage, About |
 
 Settings shows the common choices first; timeouts, checks, file names and log detail are
@@ -46,14 +46,30 @@ The card at the top shows whose backup you are looking at. Click it to switch to
 person, add an account or open the account's details. The small dot next to the name
 iPhotoVault is green while the background backup runs (point at it for details).
 
+## Automatic backups: two switches
+Backups run by themselves only when **both** are on:
+1. **Settings > Back up automatically** - for the whole app. Press **Save** after changing it.
+2. **Account > Include in automatic backups** - for this account. It is saved at once.
+
+New accounts start with the second one off, unless you tick "Back up automatically" in the
+setup wizard. When backups do not run by themselves, Home says which switch is off. **Back up
+now** works either way.
+
 ## What happens next
-- Every 30 minutes (Settings) PhotoVault checks iCloud for new photos and videos.
+- Every 30 minutes (Settings) iPhotoVault checks iCloud for new photos and videos.
 - Once a week it walks the whole library; every 7 days it re-checks every file on disk.
 - Each file is checked and its SHA-256 recorded before it counts as backed up.
 - While a backup runs, new photos and videos appear under My Backup (Photos, Videos and Albums)
   a few seconds after they are downloaded - no need to switch pages.
 - If a backup is cut short, the next one walks the whole library again, so nothing is left out.
 - Nothing is ever deleted from iCloud, and nothing on your disk is overwritten.
+
+## Edited photos
+By default the backup keeps the **originals**: a photo you cropped or changed on the iPhone is
+saved as it was taken, without the edit. To keep the edited version as well, turn on Settings >
+**Also download edited versions**, press **Save**, then Home > **Details** > **Check the whole
+library** so that older photos get theirs too. Edited versions are saved next to the original
+with `-adjusted` in the name.
 
 ## Folder layout
 ```
@@ -62,8 +78,8 @@ E:\iPhotoVault\
   Videos\2025\2025-06\IMG_1250.MOV
   LivePhotos\2025\2025-06\IMG_1234_HEVC.MOV
   Hidden\        your iCloud Hidden album, with its own Photos\, Videos\, LivePhotos\
-  Quarantine\    damaged copies, moved aside (PhotoVault downloads them again)
-  Database\      copy of PhotoVault's database
+  Quarantine\    damaged copies, moved aside (iPhotoVault downloads them again)
+  Database\      copy of iPhotoVault's database
 ```
 
 Items in iCloud's **Hidden** album are backed up too, into `Hidden\`, so they stay apart
@@ -78,16 +94,22 @@ Photos and Videos tabs of My Backup, and the details panel says "Hidden in iClou
 ## Buttons
 | Button | What it does |
 |---|---|
-| Start Backup | First full backup (later: same as Sync Now) |
-| Sync Now | Check iCloud now |
-| Pause / Resume | Stop automatic backups until you resume |
-| Retry Failed | Try all failed files again now |
-| Activity > Full rescan | Walk the whole library and re-check every file |
+| Home > Back up now | Check iCloud now (the first time: the whole library) |
+| Home > Pause / Resume | Stop backups until you resume. A backup you asked for waits and runs afterwards |
+| Home > Retry failed downloads | Try all failed files again now (shown only when there are some) |
+| Home > Check the whole library | Walk the whole library and download whatever is missing |
+| Activity > Sync now, Retry failed | The same as on Home |
+| Activity > Full rescan | Walk the whole library and re-check every file on disk |
 | Activity > Verify library | Re-check files on disk only (no internet) |
+| Activity > Refresh albums | Read again which photos are in which album |
+| Activity > Stop / Restart | Stop the backup that is running, or stop it and start it again |
+
+Backup buttons open the Account page when the account must sign in first.
 
 ## Notifications
 Windows notifications for: backup complete, new photos, sign-in needed, download failures,
-drive almost full, drive unavailable, internet lost, backup resumed. Choose which in Settings.
+backup could not run, drive almost full, drive unavailable, internet lost, backup resumed. Choose
+which in Settings > Windows ("When new photos are found" is off by default).
 
 ## Updates
 Once a day iPhotoVault asks GitHub whether a newer version exists (only the version number
@@ -105,7 +127,7 @@ automatically** turns the daily check off. The portable zip is not updated in pl
 offers **Download**, which opens the release page.
 
 ## Accounts
-PhotoVault can back up several people's iCloud libraries, for example your family's. Each
+iPhotoVault can back up several people's iCloud libraries, for example your family's. Each
 account has its own backup folder and its own saved password.
 - **Add:** open the account box at the top of the window and choose "Add account...". The same
   setup wizard asks for the Apple ID, a name (such as "Sara"), the backup folder and the
@@ -115,7 +137,7 @@ account has its own backup folder and its own saved password.
 - **Switch:** pick the account at the top of the window. The pages show one account at a time;
   scheduled backups run for all enabled accounts, one after another.
 - **Remove:** Account > Remove account. This forgets the sign-in, the saved password and
-  PhotoVault's records for that account. The photos already in its backup folder are never
+  iPhotoVault's records for that account. The photos already in its backup folder are never
   deleted.
 - **Codes:** when an account needs a verification code, Apple sends it to that person's
   devices, not yours. Ask them to read it out, then enter it for that account.
@@ -141,11 +163,11 @@ backup.
 Settings > Maintenance:
 - **Clear cache** deletes thumbnails and temporary files (rebuilt when needed). Photos, backup
   records and sign-ins stay.
-- **Reset PhotoVault** (type `RESET` to confirm) forgets every account - backup records, iCloud
+- **Reset iPhotoVault** (type `RESET` to confirm) forgets every account - backup records, iCloud
   sign-ins, saved passwords - and restores default settings, like a new install. Backup folders,
   the files in them and iCloud are never touched. Pause any running backup first.
 
-If you delete a backup folder yourself, PhotoVault keeps showing its photos: a missing folder
+If you delete a backup folder yourself, iPhotoVault keeps showing its photos: a missing folder
 looks the same as an unplugged drive, so nothing is forgotten. Use Reset (or remove the account)
 to start fresh.
 

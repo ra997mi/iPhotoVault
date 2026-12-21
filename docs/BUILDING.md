@@ -1,6 +1,6 @@
-# Building PhotoVault
+# Building iPhotoVault
 
-Requirements: Windows 11 x64, Python 3.12 (`winget install Python.Python.3.12`),
+Requirements: Windows 10 or 11 x64, Python 3.12 (`winget install Python.Python.3.12`),
 Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 ```powershell
@@ -41,6 +41,14 @@ the signing key is set up. Once, before the first release with the updater:
 If the private key is ever lost, make a new pair, add the new public key next to the old
 one, and release; people on older versions install that release by hand once.
 
+## Making a release
+1. Set the new version in `app\__init__.py`, `pyproject.toml` and `installer\PhotoVault.iss`
+   (`AppVersion`).
+2. In `CHANGELOG.md` rename `## Unreleased` to `## X.Y.Z (date)`: the release notes are taken
+   from the section with that number.
+3. Run the full test suite, commit, and push the tag `vX.Y.Z`. GitHub Actions tests, builds,
+   signs and publishes the release; installed copies are offered it within a day.
+
 ## Updating icloudpd
 1. Read its changelog for changed options or messages.
 2. Update the pin in `requirements.txt`, the version and wheel SHA-256 in
@@ -48,6 +56,9 @@ one, and release; people on older versions install that release by hand once.
 3. Re-check new options against the guard (anything that deletes, listens on the network or
    takes secrets on the command line must be added to the forbidden list).
 4. Re-check message texts used in `app\icloud\output_parser.py`.
+5. Copy the same version of its iCloud client for the iCloud page: `scripts\vendor_pyicloud.py`
+   (the steps are at the top of that file). Never edit `app\vendor` by hand.
+6. Run `python scripts\third_party_notices.py` and the full test suite.
 
 ## Development
 ```powershell

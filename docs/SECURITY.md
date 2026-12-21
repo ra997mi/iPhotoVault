@@ -15,11 +15,11 @@ account added in the app loses its whole folder under `Session\accounts\`; the a
 set up before multi-account support loses only its own cookie and session files from the
 shared `Session` folder.
 
-PhotoVault refuses to store secrets if no secure store exists. It never falls back to
+iPhotoVault refuses to store secrets if no secure store exists. It never falls back to
 plaintext.
 
 The password never appears on a command line, in a pipe, in an environment variable or in
-a file written by PhotoVault. Verification codes are written to icloudpd's standard input and
+a file written by iPhotoVault. Verification codes are written to icloudpd's standard input and
 registered with the log redactor.
 
 The database stores only a *reference* to the credential entry (`accounts.authentication_reference`).
@@ -60,7 +60,7 @@ Every forbidden option has its own test.
 
 ## Network
 
-- PhotoVault talks only to Apple (through icloudpd and the iCloud page) and to GitHub (to
+- iPhotoVault talks only to Apple (through icloudpd and the iCloud page) and to GitHub (to
   check for updates, see Updates below). No third-party cloud, no telemetry, no router
   changes.
 - The GUI and the background worker communicate through the database (a commands table and a
@@ -97,7 +97,8 @@ protect it; BitLocker is recommended for full-disk protection.
 
 - Originals are never modified: thumbnails and camera-model reads open files read-only, and
   icloudpd is never asked to write EXIF data.
-- Nothing is overwritten: icloudpd keeps existing files; PhotoVault's own copies use
+- Nothing is overwritten: icloudpd keeps existing files; iPhotoVault's own copies use
   no-overwrite renames.
 - Nothing is deleted: damaged copies go to `Quarantine\`, changing folders leaves the old
-  folder, and uninstall keeps the backup folder and the database.
+  folder, and uninstall never touches a backup folder. Uninstall keeps iPhotoVault's own data
+  (database, sign-ins, saved passwords) unless you answer Yes when it asks.

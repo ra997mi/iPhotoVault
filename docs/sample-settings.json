@@ -3,13 +3,14 @@
   "store_apple_id_password": true,
   "icloud_domain": "com",
   "advanced_data_protection": false,
-  "backup_folder": "D:\\PhotoVault",
+  "backup_folder": "E:\\iPhotoVault",
   "folder_structure": "{:%Y/%Y-%m}",
   "file_naming": "original",
   "separate_videos_folder": true,
   "separate_live_photos_folder": true,
   "download_live_photos": true,
   "download_edited_versions": false,
+  "include_hidden_in_backups": true,
   "write_xmp_sidecars": true,
   "storage_warning_percent": 10,
   "storage_warning_min_gb": 20,
@@ -31,5 +32,6 @@
   "notify_backup_completed": true,
   "notify_new_media": false,
   "notify_problems": true,
+  "check_for_updates": true,
   "log_level": "INFO"
 }

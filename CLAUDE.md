@@ -6,7 +6,7 @@ engine, PyInstaller + Inno Setup for the installer.
 
 ## Status (1.1.0, released 2026-12-20)
 - All 10 milestones from the original brief are implemented; 605 tests (2 skip on Windows:
-  Linux-only checks), about 7 minutes. Builds and passes all tests on Windows 11.
+  Linux-only checks), about 5 minutes. Builds and passes all tests on Windows 11.
 - Tested by the owner with a real Apple account (sign-in, 2FA, backups). Further real-account
   tests only with the owner's go-ahead.
   Manual checks still open: Task Scheduler, tray/notifications, installer.
@@ -16,6 +16,8 @@ engine, PyInstaller + Inno Setup for the installer.
 - **Updater: released in 1.1.0.** `app/updates/` (worker side) and `app/gui/update_banner.py`.
   The public key is in `app/updates/keys.py`; the release build fails while it does not match
   the `UPDATE_SIGNING_KEY` secret. Not yet tested end to end (needs a release after 1.1.0).
+- **Unreleased on develop** (2026-12-22): fixes from a full review, see CHANGELOG.md. No build
+  or real-account test of them yet.
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback
@@ -54,6 +56,10 @@ engine, PyInstaller + Inno Setup for the installer.
 - Settings that are per account (`apple_id`, `backup_folder`, `icloud_domain`,
   `advanced_data_protection`, `include_hidden_in_backups`, `store_apple_id_password`) are read
   through `AppContext.for_account(id)`, never the global settings.
+- Automatic backups need two switches: `auto_sync` (global setting) and `accounts.enabled`
+  (per account, 0 for new accounts). Anything that says "automatic" must look at both.
+- Windows cannot convert dates before 1970 (`astimezone()` raises OSError): in the GUI use
+  `local_time()` / `utc_midnight()` from `app/gui/widgets.py`.
 - Be honest about Apple/icloudpd limitations (docs/LIMITATIONS.md); don't fake features.
 - Ship no GPL code: HEIC uses pi-heif (decode only), never pillow-heif (its wheels bundle GPL
   x265). After changing requirements.txt run `python scripts/third_party_notices.py`
@@ -64,6 +70,11 @@ engine, PyInstaller + Inno Setup for the installer.
 ## icloudpd facts verified from its 1.36.2 source
 - `--folder-structure` is applied as `structure.format(date)` with ONE argument: layouts must
   use a single placeholder (`{:%Y/%Y-%m}`), never `{:%Y}/{:%Y-%m}`.
+- It lists the newest items first and `--until-found` stops at files it already has, so a run
+  that was cut short leaves a gap: `SyncRepository.has_gap()` turns the next quick check into a
+  full one.
+- `--size original` saves photos without their edits; edits need `--size adjusted`
+  (`download_edited_versions`, off by default).
 - "Downloaded <path>" log lines truncate paths over 96 chars - don't rely on them for paths;
   the indexer scans the backup folder instead.
 - The engine run directly prints `version:` lower-case; via the pip launcher `Version:`.

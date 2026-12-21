@@ -1,10 +1,10 @@
 # iPhotoVault
 
-Private backup of iCloud Photos (photos, videos, Live Photos, RAW, edits) to a Windows 10 or 11
+Private backup of iCloud Photos (photos, videos, Live Photos, RAW) to a Windows 10 or 11
 PC or an external drive. No Mac, no iPhone app, no third-party cloud. Nothing is ever deleted
 from iCloud, and nothing on your disk is overwritten.
 
-> **Version 1.1.0.** All features are built and covered by 521 automated tests against a
+> **Version 1.1.0.** All features are built and covered by over 600 automated tests against a
 > simulated iCloud; it builds and passes them on Windows 11. It has also been tested with a
 > real Apple account (sign-in, two-step verification and backups). As with any backup, open
 > some of your own photos and videos before you rely on it. Read `docs/LIMITATIONS.md`.
@@ -32,7 +32,8 @@ With Advanced Data Protection on, "Access iCloud Data on the Web" must be turned
 iPhone's iCloud settings (see `docs/LIMITATIONS.md`).
 
 ## Features
-- Backs up photos, videos, Live Photos, RAW and edited versions, including the **Hidden** album.
+- Backs up the originals of photos, videos, Live Photos and RAW, including the **Hidden** album.
+  Edited versions too, when you turn that on (Settings > "Also download edited versions").
 - **Several Apple accounts**, each with its own backup folder and schedule.
 - **Runs in the background** from Windows sign-in, with a tray icon and notifications.
 - **iCloud page:** browse your iCloud library and play videos without downloading them, with
@@ -50,7 +51,7 @@ iPhone's iCloud settings (see `docs/LIMITATIONS.md`).
 - Nothing is ever deleted from iCloud. Details: `docs/SECURITY.md`.
 
 ## How it works
-PhotoVault downloads originals straight from Apple's servers using
+iPhotoVault downloads originals straight from Apple's servers using
 [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader) (MIT), so
 *Optimize iPhone Storage* doesn't matter and the iPhone can be off. A background worker
 (started at Windows sign-in, with a tray icon) checks for new media every 30 minutes. Every
@@ -61,12 +62,12 @@ What changed in each version: `CHANGELOG.md`.
 
 | File | Contents |
 |---|---|
-| `docs/USER_GUIDE.md` | Setting up and using PhotoVault |
+| `docs/USER_GUIDE.md` | Setting up and using iPhotoVault |
 | `docs/TROUBLESHOOTING.md` | Common problems, command-line tools, full removal |
 | `docs/LIMITATIONS.md` | What Apple and icloudpd do and don't allow |
 | `docs/SECURITY.md` | Where secrets live, log redaction, blocked icloudpd options, network |
 | `docs/BUILDING.md` | Build, installer, updating icloudpd, development |
-| `docs/sample-settings.json` | Every setting with its default |
+| `docs/sample-settings.json` | The settings with their defaults |
 
 ## Development
 Build the installer and portable zip yourself:
