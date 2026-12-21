@@ -3,6 +3,8 @@ account's own options (name, folder, region, Hidden album, automatic backups).""
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton)
@@ -14,6 +16,8 @@ from app.gui.widgets import (Card, Page, StatusDot, confirm, eye_icon, human_tim
                              primary)
 from app.services.account_service import AccountService
 
+log = logging.getLogger(__name__)
+
 REGIONS = {"com": "Worldwide (icloud.com)", "cn": "Mainland China (icloud.com.cn)"}
 
 
@@ -21,6 +25,7 @@ REGIONS = {"com": "Worldwide (icloud.com)", "cn": "Mainland China (icloud.com.cn
 class _Bridge(QObject):
     changed = Signal(str, object)   # session folder, AuthStatus; from the sign-in thread
     db_status = Signal(str, str)
+    signed_out = Signal()
 
 
 class AccountPage(Page):
@@ -33,6 +38,7 @@ class AccountPage(Page):
         self.bridge = _Bridge()
         self.bridge.changed.connect(self._on_status)
         self.bridge.db_status.connect(self._on_db_status)
+        self.bridge.signed_out.connect(self._forget_viewed)
         # One sign-in service per account (by session folder), so a sign-in in progress
         # survives switching to another account and back.
         self._auths: dict[str, AuthService] = {}
@@ -278,6 +284,7 @@ class AccountPage(Page):
         self.b_cancel.setVisible(busy)
         signed_in = st.state == AuthState.SIGNED_IN
         self.b_sign_out.setVisible(signed_in)
+        self.b_sign_out.setEnabled(True)
         # Signed in: no password to type and nothing to sign in to (Sign out, then sign in again).
         self.b_sign_in.setVisible(not signed_in)
         self.form.setRowVisible(self.password, not signed_in)
@@ -406,11 +413,28 @@ class AccountPage(Page):
         if confirm(self, "Sign out", "Sign out of iCloud on this PC? Backups stop until you sign in "
                                      "again. Your backed-up files are not touched."):
             self._stop_backup_of_this_account()
-            self.auth.sign_out(self.win.ctx.settings.apple_id)
-            from app.icloud.viewer import forget_viewer_session
-            forget_viewer_session(self.win.ctx.paths, self.win.ctx.account_id)
-            if "icloud" in self.win.pages:
-                self.win.pages["icloud"].account_changed()
+            ctx, auth, bridge = self.win.ctx, self.auth, self.bridge
+            apple_id, paths, account_id = ctx.settings.apple_id, ctx.paths, ctx.account_id
+
+            class Job(QRunnable):       # waits until the backup has let go of the session
+                def run(self) -> None:
+                    from app.icloud.viewer import forget_viewer_session
+                    try:
+                        auth.sign_out(apple_id)
+                        forget_viewer_session(paths, account_id)
+                        bridge.signed_out.emit()
+                    except Exception:
+                        log.exception("Sign-out failed")
+                        auth.report("Could not sign out: a backup may still be stopping. "
+                                    "Try again in a minute.")
+
+            self.b_sign_out.setEnabled(False)       # _on_status turns it on again
+            self.message.setText("Signing out…")
+            QThreadPool.globalInstance().start(Job())
+
+    def _forget_viewed(self) -> None:
+        if "icloud" in self.win.pages:
+            self.win.pages["icloud"].account_changed()
 
     def _check(self) -> None:
         settings = self.win.ctx.settings          # snapshot on the GUI thread

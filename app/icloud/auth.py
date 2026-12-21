@@ -338,7 +338,7 @@ class AuthService:
             self._check(self._run_check())
         except Exception:  # the page waits for an answer
             log.exception("Session check failed unexpectedly")
-            self._report_current("The iCloud session could not be checked. Details are in the log.")
+            self.report("The iCloud session could not be checked. Details are in the log.")
         finally:
             self._check_running.release()
         return self.status.state
@@ -356,7 +356,7 @@ class AuthService:
 
     def _check(self, o: dict | None) -> None:
         if o is None:
-            self._report_current("The iCloud session is in use. Try again shortly.")
+            self.report("The iCloud session is in use. Try again shortly.")
         elif o["needs_2fa"] or o.get("password_prompt") or Ev.AUTH_NO_SESSION in o["events"]:
             self._set_safely(AuthState.EXPIRED, "Your iCloud sign-in has expired. Sign in again "
                                                 "to continue backing up.")
@@ -364,13 +364,13 @@ class AuthService:
             self._set_safely(AuthState.SIGNED_IN, "Signed in to iCloud.")
         elif o.get("first_error") in (Ev.CONNECTION_ERROR, Ev.SERVICE_UNAVAILABLE,
                                       Ev.APPLE_REFUSING):
-            self._report_current(FRIENDLY[o["first_error"]])   # keep the previous state
+            self.report(FRIENDLY[o["first_error"]])   # keep the previous state
         elif o.get("first_error"):
             self._set_safely(AuthState.FAILED, FRIENDLY[o["first_error"]])
         else:
-            self._report_current("The iCloud session could not be checked. Details are in the log.")
+            self.report("The iCloud session could not be checked. Details are in the log.")
 
-    def _report_current(self, message: str) -> None:
+    def report(self, message: str) -> None:
         """Say something without changing the sign-in state, here or in the database: the
         record may say more than this window knows (e.g. that the session has expired)."""
         with self._lock:
