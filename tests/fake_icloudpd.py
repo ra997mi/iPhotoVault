@@ -11,6 +11,7 @@ Behaviour is driven by a JSON state file named in FAKE_ICLOUDPD_STATE:
   "fail_names": ["IMG_0003.HEIC"], # these downloads fail with a connection error
   "skip": {"IMG_0004.HEIC": "no_original"},  # not saved, with the message in SKIP_LINES
   "write_error": "",  # every file fails with this error text
+  "indexing": false,  # Apple is still preparing a new library
   "delay": 0.0,                    # seconds per downloaded file
   "listing_incomplete": false,
   "log": "path",                   # every argv is appended here, one JSON list per line
@@ -130,6 +131,10 @@ def main(argv):
         print("Albums:")
         print(*(["All Photos"] + names), sep="\n")
         return 0
+
+    if state.get("indexing"):
+        log("INFO", "Apple iCloud Photo Library (PrimarySync) has not finished indexing yet")
+        return 1
 
     album = opt(argv, "--album")
     # Like iCloud: the whole collection leaves out Hidden items; the "Hidden" smart album

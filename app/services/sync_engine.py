@@ -47,6 +47,7 @@ log = logging.getLogger(__name__)
 
 # Built-in iCloud views that are not user albums (album listing skips them).
 SMART_ALBUMS = {"All Photos", "Recently Deleted", "Hidden", "Recents", "Library"}
+ALBUMS_UNREAD = "Could not read the album list from iCloud."
 MIN_FREE_BYTES = 1 * GB
 WRONG_FOLDER_MESSAGE = (
     "This is not your backup folder: there is no iPhotoVault backup in it. Connect the right "
@@ -54,6 +55,11 @@ WRONG_FOLDER_MESSAGE = (
 REFUSED_RETRY_S = 3 * 3600           # after Apple's HTTP 503; every try counts against us
 REFUSED_MESSAGE = ("Apple is refusing sign-ins from iPhotoVault for now, usually after many in a "
                    "short time. iPhotoVault will try again in about 3 hours.")
+
+
+INDEXING_RETRY_S = 30 * 60
+INDEXING_MESSAGE = ("Apple is still preparing this iCloud Photos library. This can take hours after "
+                    "iCloud Photos was turned on. iPhotoVault will try again later.")
 
 
 class SyncMode(str, enum.Enum):
@@ -369,6 +375,8 @@ class SyncEngine:
             elif k in (Ev.SERVICE_UNAVAILABLE, Ev.APPLE_REFUSING):
                 flags["unavailable"] = True
                 flags["refused"] = flags.get("refused") or k == Ev.APPLE_REFUSING
+            elif k == Ev.INDEXING:
+                flags["indexing"] = True
             elif k == Ev.LISTING_INCOMPLETE:
                 flags["incomplete"] = True
                 self._queued_events.append((job_id, "warning", ev.message))
@@ -457,6 +465,9 @@ class SyncEngine:
             result.outcome = Outcome.ICLOUD_UNAVAILABLE
             if flags.get("refused"):
                 result.retry_after_s, result.message = REFUSED_RETRY_S, REFUSED_MESSAGE
+        elif flags.get("indexing"):
+            result.outcome = Outcome.ICLOUD_UNAVAILABLE
+            result.retry_after_s, result.message = INDEXING_RETRY_S, INDEXING_MESSAGE
         elif flags["net"] and not result.files_downloaded and not flags["all_done"]:
             result.outcome = Outcome.OFFLINE
         elif flags["incomplete"]:
@@ -483,14 +494,25 @@ class SyncEngine:
             self._emit(force=True)
             s = self.ctx.settings
             names: list[str] = []
+            refused = threading.Event()
+
+            def on_event(ev: Event) -> None:
+                if ev.kind == Ev.APPLE_REFUSING:
+                    refused.set()
+
             listing = IcloudpdProcess(self.engine().command,
                                       commands.list_albums_args(apple_id, self.ctx.session_dir, s),
-                                      on_prompt=lambda p, t: listing.stop())
+                                      on_event=on_event, on_prompt=lambda p, t: listing.stop())
             listing.start()
             if _wait_for(listing, 600, cancel) != 0:
                 if cancel.is_set():
                     return
-                self._event(job_id, "warning", "Could not read the album list from iCloud.")
+                if refused.is_set():
+                    self._albums_refused(result, job_id)
+                    return
+                self._event(job_id, "warning", ALBUMS_UNREAD)
+                if result.mode == SyncMode.ALBUMS:       # that was all it had to do
+                    result.outcome, result.message = Outcome.FAILED, ALBUMS_UNREAD
                 return
             lines = [l.strip() for l in listing.lines]
             if "Albums:" in lines:
@@ -505,14 +527,22 @@ class SyncEngine:
                     self.progress.current = name
                     self._emit()
                     paths: list[str] = []
+
+                    def on_album_event(ev: Event, paths=paths) -> None:
+                        if ev.kind == Ev.PRINTED_PATH:
+                            paths.append(ev.data["path"])
+                        on_event(ev)
+
                     proc = IcloudpdProcess(
                         self.engine().command,
                         commands.album_listing_args(apple_id, self.ctx.session_dir, s, name, empty),
-                        on_event=lambda ev: paths.append(ev.data["path"]) if ev.kind == Ev.PRINTED_PATH else None,
-                        on_prompt=lambda p, t: proc.stop())
+                        on_event=on_album_event, on_prompt=lambda p, t: proc.stop())
                     proc.start()
                     if _wait_for(proc, 1800, cancel) != 0:
                         if cancel.is_set():
+                            return
+                        if refused.is_set():      # every further question counts against us
+                            self._albums_refused(result, job_id)
                             return
                         self._event(job_id, "warning", f"Could not list album '{name}'.")
                         continue
@@ -529,6 +559,13 @@ class SyncEngine:
             self._event(job_id, "info", f"Album information updated ({len(names)} albums).")
         finally:
             self.session_lock.release()
+
+    def _albums_refused(self, result: SyncResult, job_id: int) -> None:
+        """The photos of this run are safe, so only a run for the albums alone has failed."""
+        self._event(job_id, "warning", "Apple refused to list more albums for now.")
+        result.retry_after_s = REFUSED_RETRY_S
+        if result.mode == SyncMode.ALBUMS:
+            result.outcome, result.message = Outcome.ICLOUD_UNAVAILABLE, REFUSED_MESSAGE
 
     # ------------------------------------------------------------- database snapshot
     def _snapshot_database(self, layout: LibraryLayout, account_id: int, settings) -> None:

@@ -32,7 +32,7 @@ from app.scheduler.schedule import Scheduler
 from app.services.app_context import AppContext, adopt_current_account
 from app.services.errors import MESSAGES, Outcome
 from app.services.health import backup_health
-from app.services.sync_engine import SyncEngine, SyncMode, SyncResult
+from app.services.sync_engine import REFUSED_RETRY_S, SyncEngine, SyncMode, SyncResult
 from app.storage.atomic import cleanup_stale_temp_files
 from app.updates.agent import UpdateAgent
 from app.workers.ipc import WorkerChannel
@@ -185,7 +185,11 @@ class WorkerService:
             sch.blocked_reason = "auth_required"
             if _never_signed_in(row):
                 self._first_sign_in.add(row["id"])
-        sch.next_run_at = self.clock() + delay_s
+        refused = self.ctx.db.query_one("SELECT value FROM worker_state WHERE key='refused_until'")
+        until = json.loads(refused["value"]).get(str(row["id"]), 0) if refused else 0
+        now = self.clock()
+        sch.refused_until = until if now < until <= now + REFUSED_RETRY_S else 0.0
+        sch.next_run_at = max(now + delay_s, sch.refused_until)
         return sch
 
     def _all_schedules(self) -> list[Scheduler]:
@@ -656,4 +660,6 @@ class WorkerService:
             next_mode=next_sch.next_mode().value,
             # kept over a restart: files that went missing are only found by a full scan
             full_needed=[aid for aid, sch in self.schedulers.items() if sch.full_needed],
+            refused_until={str(aid): sch.refused_until for aid, sch in self.schedulers.items()
+                           if sch.refused_until},
             accounts=self._account_entries())

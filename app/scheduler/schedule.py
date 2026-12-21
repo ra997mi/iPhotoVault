@@ -29,6 +29,7 @@ class Scheduler:
     blocked_reason: str = ""                # e.g. auth_required: wait for the user
     retry_base_s: int = 60
     max_retries: int = 5                    # quick retries before falling back to the interval
+    refused_until: float = 0.0              # Apple asked to be left alone; only a person ends it
     clock: callable = field(default=time.time, repr=False)
 
     def configure(self, interval_minutes: int, verify_days: int, retry_base_s: int = 60,
@@ -37,7 +38,8 @@ class Scheduler:
         self.max_retries = max_retries
         new_interval = interval_minutes * 60
         if new_interval != self.interval_s and self.next_run_at:
-            self.next_run_at = min(self.next_run_at, self.clock() + new_interval)
+            self.next_run_at = max(self.refused_until,
+                                   min(self.next_run_at, self.clock() + new_interval))
         self.interval_s = new_interval
         self.verify_every_s = verify_days * 24 * 3600
 
@@ -61,6 +63,15 @@ class Scheduler:
                retry_after_s: int = 0, used_icloud: bool = False) -> None:
         """used_icloud: the run got as far as starting icloudpd, so a repeat costs a sign-in
         and a listing at Apple."""
+        if retry_after_s:
+            self.refused_until = self.clock() + retry_after_s
+        elif outcome in (Outcome.SUCCESS, Outcome.PARTIAL) and mode != SyncMode.VERIFY:
+            self.refused_until = 0.0
+        self._plan_next(mode, outcome, needs_full_scan, used_icloud)
+        self.next_run_at = max(self.next_run_at, self.refused_until)
+
+    def _plan_next(self, mode: SyncMode, outcome: Outcome, needs_full_scan: bool,
+                   used_icloud: bool) -> None:
         now = self.clock()
         ok = outcome in (Outcome.SUCCESS, Outcome.PARTIAL)
         if ok and mode in (SyncMode.FULL, SyncMode.RESCAN, SyncMode.RETRY_FAILED) \
@@ -84,9 +95,6 @@ class Scheduler:
             return
         if outcome in RETRYABLE and outcome != Outcome.PARTIAL:
             self.failures += 1
-            if retry_after_s:
-                self.next_run_at = now + retry_after_s
-                return
             if self.failures > self.max_retries:
                 delay = self.interval_s          # stop hammering; try again at the normal interval
             else:
@@ -111,7 +119,8 @@ class Scheduler:
 
     def unblock(self) -> None:
         self.blocked_reason = ""
+        self.refused_until = 0.0         # Apple has just accepted a sign-in
         self.next_run_at = self.clock()
 
     def run_now(self) -> None:
-        self.next_run_at = self.clock()
+        self.next_run_at = max(self.clock(), self.refused_until)

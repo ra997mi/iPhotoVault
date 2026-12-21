@@ -102,7 +102,8 @@ _RULES: list[tuple[Ev, re.Pattern[str]]] = [
     (Ev.LISTING_INCOMPLETE, re.compile(r"iCloud listed only \d+ of \d+ items")),
     (Ev.ALL_DONE, re.compile(r"All (photos and videos|photos|videos|photo or video)"
                              r"( that iCloud listed)? have been downloaded")),
-    (Ev.INDEXING, re.compile(r"iCloud is still indexing|still indexing")),
+    (Ev.INDEXING, re.compile(r"still indexing|has not finished indexing|"
+                             r"not finished indexing")),
     (Ev.DOWNLOAD_GAVE_UP, re.compile(r"^Could not download .* Please try again later|"
                                      r"^Could not create folder ")),
     (Ev.DOWNLOAD_ERROR, re.compile(r"^Could not (download|process) |Unable to download|"
