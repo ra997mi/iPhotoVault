@@ -25,6 +25,7 @@ from typing import Callable
 
 from app.database.connection import utc_now
 from app.database.repositories import MediaRepository, SyncRepository
+from app.downloader.process import remove_leftover_folders
 from app.icloud.locator import IcloudpdInfo
 from app.notifications.notifier import FilteredNotifier, Kind, LogNotifier, Notifier
 from app.scheduler.schedule import Scheduler
@@ -217,6 +218,7 @@ class WorkerService:
             for folder in sorted(f for f in folders if f):
                 if os.path.isdir(folder):
                     cleanup_stale_temp_files(folder, (".pvpart", ".pvtmp"))
+            remove_leftover_folders()
             self.updates.cleanup_leftovers()
             while not self.shutdown_requested.is_set():
                 try:

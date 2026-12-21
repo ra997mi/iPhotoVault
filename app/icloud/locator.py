@@ -58,7 +58,7 @@ def candidate_commands() -> list[list[str]]:
     out: list[list[str]] = []
     override = os.environ.get(ENV_OVERRIDE)
     if override:
-        return [_as_command(override)]
+        return [_as_command(os.path.abspath(override))]   # icloudpd runs in another folder
     bases = [app_base_dir()]
     if getattr(sys, "_MEIPASS", None):          # PyInstaller puts data in _internal\
         bases.append(Path(sys._MEIPASS))

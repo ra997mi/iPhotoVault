@@ -6,6 +6,9 @@
 - Everything icloudpd prints is redacted before it reaches PhotoVault's log.
 - The child is started without a console window and can be stopped at any time;
   icloudpd writes to temporary files, so a stopped download leaves no partial media.
+- It works in a folder of its own that is deleted afterwards: icloudpd writes photo records
+  with signed download links into its working folder when it meets a broken one, and its
+  one-file program unpacks itself into TEMP and leaves that there when it is stopped.
 """
 
 from __future__ import annotations
@@ -13,10 +16,15 @@ from __future__ import annotations
 import codecs
 import logging
 import os
+import shutil
 import subprocess
+import tempfile
 import threading
+import time
+from pathlib import Path
 from typing import Callable, Sequence
 
+from app.downloader.process_tree import ProcessTree
 from app.icloud.locator import creation_flags
 from app.icloud.output_parser import Event, Prompt, detect_prompt, parse_line
 from app.security.icloudpd_guard import validate_args
@@ -24,21 +32,45 @@ from app.security.redaction import default_redactor
 
 log = logging.getLogger("photovault.icloudpd")
 
+WORK_PREFIX = "pv-icloudpd-"
+
 EventHandler = Callable[[Event], None]
 PromptHandler = Callable[[Prompt, str], None]
+
+
+def _remove_folder(folder: str | Path, wait_s: float = 5.0) -> None:
+    """Windows can hold a program's files for a moment after it has ended."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder) or time.monotonic() > deadline:
+            return
+        time.sleep(0.1)
+
+
+def remove_leftover_folders() -> None:
+    """Delete the working folders of icloudpd runs that ended with a crash of iPhotoVault."""
+    for folder in Path(tempfile.gettempdir()).glob(WORK_PREFIX + "*"):
+        try:
+            # fails while icloudpd runs in it (a sign-in in the window)
+            folder = folder.rename(folder.with_name(folder.name + "-old"))
+        except OSError:
+            continue
+        _remove_folder(folder, wait_s=0)
 
 
 class IcloudpdProcess:
 
     def __init__(self, command: Sequence[str], args: Sequence[str], *,
                  on_event: EventHandler | None = None, on_prompt: PromptHandler | None = None,
-                 env: dict[str, str] | None = None, cwd: str | None = None) -> None:
+                 env: dict[str, str] | None = None) -> None:
         self.args = validate_args(list(args))
         self.command = list(command)
         self.on_event = on_event or (lambda e: None)
         self.on_prompt = on_prompt or (lambda p, t: None)
         self.env = env
-        self.cwd = cwd
+        self._work_dir = ""
+        self._tree: ProcessTree | None = None
         self.proc: subprocess.Popen[bytes] | None = None
         self.returncode: int | None = None
         self.lines: list[str] = []          # redacted transcript (last 2000 lines)
@@ -51,11 +83,18 @@ class IcloudpdProcess:
         env = dict(os.environ if self.env is None else self.env)
         env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
                    NO_COLOR="1", TERM="dumb")
+        self._work_dir = tempfile.mkdtemp(prefix=WORK_PREFIX)
+        env.update(TEMP=self._work_dir, TMP=self._work_dir)
         log.info("Starting icloudpd %s", " ".join(self.args))
-        self.proc = subprocess.Popen(
-            [*self.command, *self.args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, env=env, cwd=self.cwd, bufsize=0,
-            creationflags=creation_flags())
+        try:
+            self.proc = subprocess.Popen(
+                [*self.command, *self.args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, env=env, cwd=self._work_dir, bufsize=0,
+                creationflags=creation_flags())
+        except OSError:
+            _remove_folder(self._work_dir, wait_s=0)
+            raise
+        self._tree = ProcessTree(self.proc)
         self._reader = threading.Thread(target=self._read_loop, name="icloudpd-reader",
                                         daemon=True)
         self._reader.start()
@@ -101,7 +140,7 @@ class IcloudpdProcess:
         except OSError:
             pass
         try:
-            self.proc.terminate()
+            self._tree.kill()
             self.proc.wait(timeout=grace_s)
         except subprocess.TimeoutExpired:
             self.proc.kill()
@@ -132,6 +171,14 @@ class IcloudpdProcess:
             log.exception("Event handler failed")
 
     def _read_loop(self) -> None:
+        try:
+            self._read_output()
+        finally:       # the output ends when the last process that could write to it is gone
+            self.proc.wait()
+            self._tree.close()
+            _remove_folder(self._work_dir)
+
+    def _read_output(self) -> None:
         assert self.proc and self.proc.stdout
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         stdout = self.proc.stdout  # unbuffered: read() returns whatever is available
