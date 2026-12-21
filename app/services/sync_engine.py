@@ -450,9 +450,9 @@ class SyncEngine:
                 result.retry_after_s, result.message = REFUSED_RETRY_S, REFUSED_MESSAGE
         elif flags["net"] and not result.files_downloaded and not flags["all_done"]:
             result.outcome = Outcome.OFFLINE
-        elif code == 0 and (flags["all_done"] or flags["incomplete"]):
-            result.outcome = Outcome.PARTIAL if (flags["incomplete"] or result.files_failed) \
-                else Outcome.SUCCESS
+        elif flags["incomplete"]:
+            # Ends with exit code 1, but everything on the part of the list it got is saved.
+            result.outcome = Outcome.PARTIAL
         elif code == 0:
             result.outcome = Outcome.SUCCESS if not result.files_failed else Outcome.PARTIAL
         else:

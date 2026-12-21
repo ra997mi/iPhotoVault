@@ -477,6 +477,7 @@ class SyncRepository:
             f"AND job_type IN {full}{scope}) "
             "AND ((j.status='completed' AND h.files_failed > 0) "
             "OR (j.status IN ('failed','cancelled') AND h.files_downloaded > 0) "
+            "OR (j.status='failed' AND h.succeeded=1) "   # a full scan that was only partial
             "OR (j.status='failed' AND h.id IS NULL)) LIMIT 1", (*p, *p))
         return row is not None
 

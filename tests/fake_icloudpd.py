@@ -183,9 +183,11 @@ def main(argv):
             log("INFO", f"Downloaded {shown}")
         if until_found and consecutive >= until_found:
             break
-    if state.get("listing_incomplete"):
-        log("ERROR", f"iCloud listed only 1 of {len(assets)} items in the library; the listing ended early")
-        return 0
+    if state.get("listing_incomplete") and not until_found and not album:
+        # as in 1.36.2: exit code 1, and never on a run that may stop early
+        log("ERROR", f"iCloud listed only 1 of {len(assets)} items in the library; the listing ended "
+                     "early, so not everything was downloaded. Run icloudpd again to download the rest")
+        return 1
     if not only_print:
         log("INFO", "All photos and videos have been downloaded")
     return 0

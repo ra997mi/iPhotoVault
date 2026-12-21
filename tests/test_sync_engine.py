@@ -471,3 +471,26 @@ def test_failed_snapshot_leaves_no_unfiltered_copy(ctx, fake_cloud, tmp_path, mo
     database_dir = sara_folder / "Database"
     assert not list(database_dir.glob("*.pvtmp*"))
     assert not (database_dir / "photovault.db").exists()
+
+
+def test_an_incomplete_listing_is_partial_and_hidden_is_still_backed_up(ctx, fake_cloud):
+    """icloudpd saves what it was given and ends with exit code 1 when iCloud's list stopped
+    early. The rest comes on the next run, which must be a full one."""
+    library(fake_cloud)
+    fake_cloud.add("IMG_0900.HEIC", "2025-06-01T09:00:00", hidden=True)
+    fake_cloud.set(listing_incomplete=True)
+    res = run(ctx, fake_cloud)
+    assert res.outcome == Outcome.PARTIAL
+    assert hidden_runs(fake_cloud) == 1
+    res = run(ctx, fake_cloud, SyncMode.INCREMENTAL)
+    assert res.mode == SyncMode.FULL and res.outcome == Outcome.PARTIAL
+
+
+def test_an_incomplete_listing_later_on_makes_the_next_quick_check_a_full_scan(ctx, fake_cloud):
+    library(fake_cloud)
+    assert run(ctx, fake_cloud).outcome == Outcome.SUCCESS
+    fake_cloud.set(listing_incomplete=True)
+    res = run(ctx, fake_cloud, SyncMode.FULL)        # nothing new to download, list cut short
+    assert res.outcome == Outcome.PARTIAL and res.files_downloaded == 0
+    fake_cloud.set(listing_incomplete=False)
+    assert run(ctx, fake_cloud, SyncMode.INCREMENTAL).mode == SyncMode.FULL
