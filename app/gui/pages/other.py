@@ -208,7 +208,7 @@ class AboutPage(Page):
         upd_row.addWidget(self.update_line, 1)
         upd_row.addWidget(self.check_button)
         upd.body.addLayout(upd_row)
-        self.update_banner = UpdateBanner(win)
+        self.update_banner = UpdateBanner(win, can_hide=False)
         upd.body.addWidget(self.update_banner)
         self.content.addWidget(upd)
         lic = Card()

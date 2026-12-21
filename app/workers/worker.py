@@ -622,8 +622,10 @@ class WorkerService:
             notify(Kind.NEW_MEDIA, "New photos backed up",
                    f"{res.new_media} new photo(s) and video(s) saved.")
         if o in (Outcome.SUCCESS, Outcome.PARTIAL) and res.files_downloaded:
-            notify(Kind.BACKUP_COMPLETED, "Backup complete",
-                   f"{res.files_downloaded} file(s) downloaded and verified.")
+            complete = o == Outcome.SUCCESS and res.message == MESSAGES[Outcome.SUCCESS]
+            notify(Kind.BACKUP_COMPLETED, "Backup complete" if complete else "Backup finished",
+                   f"{res.files_downloaded} file(s) downloaded." + ("" if complete else
+                                                                    f" {res.message}"))
 
     def _check_auth_recovered(self, force: bool = False) -> None:
         blocked = [aid for aid, sch in self.schedulers.items()

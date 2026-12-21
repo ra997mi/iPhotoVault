@@ -189,3 +189,16 @@ def test_home_offers_to_stop_tracking(home, gctx, monkeypatch):
     page.refresh({"status": "idle", "full_needed": []})
     assert page.headline.text() == "Your photos are backed up"
     assert not page.forget_button.isVisible()
+
+
+@pytest.mark.parametrize("change,title", [
+    ({}, "Backup complete"),
+    ({"fail_names": ["IMG_0001.HEIC"]}, "Backup finished"),
+    ({"skip": {"IMG_0001.HEIC": "no_original"}}, "Backup finished")])
+def test_the_notification_claims_no_more_than_was_done(wctx, fake_cloud, change, title):
+    fake_cloud.set(**change)
+    w = make_worker(wctx, fake_cloud)
+    tick_until_idle(w)
+    kind, said, text = next(n for n in w.notes.sent if n[0].value == "backup_completed")
+    assert said == title
+    assert "verified" not in text                     # what is verified is counted elsewhere

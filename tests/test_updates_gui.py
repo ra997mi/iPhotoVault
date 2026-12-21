@@ -142,3 +142,20 @@ def test_cancel_hidden_once_downloaded_and_https_only_links(gctx, qtbot, window,
     b.refresh(win.client.state())
     b.download.click()
     assert opened[-1].toString() == "https://github.com/ra997mi/iPhotoVault/releases/"
+
+
+def test_about_still_offers_an_update_that_home_hides(gctx, qtbot, window):
+    """"Not now" hides the offer on Home. Somebody who opens About, or asks there for updates,
+    must see it."""
+    publish(gctx, update_available=OFFER)
+    win = window()
+    win.window_settings.remove(update_banner.DISMISSED_KEY)
+    b = home(win)
+    b.not_now.click()
+    assert not b.isVisible()
+    win.go("about")
+    about = win.pages["about"].update_banner
+    win.pages["about"].refresh(win.client.state())
+    assert about.isVisible() and "1.2.0 is available" in about.text.text()
+    assert about.update_now.isVisible() and not about.not_now.isVisible()
+    win.window_settings.remove(update_banner.DISMISSED_KEY)

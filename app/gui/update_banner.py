@@ -67,9 +67,11 @@ class WhatsNewDialog(QDialog):
 
 
 class UpdateBanner(Card):
-    def __init__(self, win) -> None:
+    def __init__(self, win, *, can_hide: bool = True) -> None:
+        """can_hide: with a "Not now" button that hides this version (Home, not About)."""
         super().__init__()
         self.win = win
+        self.can_hide = can_hide
         self._state: dict = {}
         row = QHBoxLayout()
         self.text = label("")
@@ -100,6 +102,8 @@ class UpdateBanner(Card):
         return offer if isinstance(offer, dict) and offer.get("version") else None
 
     def _dismissed(self) -> str:
+        if not self.can_hide:
+            return ""
         return str(self.win.window_settings.value(DISMISSED_KEY, "") or "")
 
     def refresh(self, state: dict) -> None:
@@ -125,6 +129,8 @@ class UpdateBanner(Card):
                      self.update_now if offer.get("installable") else self.download}
         else:
             text = ""
+        if not self.can_hide:
+            show.discard(self.not_now)
         self.text.setText(text)
         for b in self.buttons:
             b.setVisible(b in show)
