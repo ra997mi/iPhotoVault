@@ -45,13 +45,15 @@ def _remove_folder(folder: str | Path, wait_s: float = 5.0) -> None:
         shutil.rmtree(folder, ignore_errors=True)
         if not os.path.exists(folder) or time.monotonic() > deadline:
             return
-        time.sleep(0.1)
+        time.sleep(0.1)       # nothing signals that Windows has let go
 
 
 def remove_leftover_folders() -> None:
     """Delete the working folders of icloudpd runs that ended with a crash of iPhotoVault."""
     for folder in Path(tempfile.gettempdir()).glob(WORK_PREFIX + "*"):
         try:
+            if time.time() - folder.stat().st_mtime < 3600:
+                continue           # icloudpd may be about to start in it
             # fails while icloudpd runs in it (a sign-in in the window)
             folder = folder.rename(folder.with_name(folder.name + "-old"))
         except OSError:

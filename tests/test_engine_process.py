@@ -100,13 +100,18 @@ def test_folders_left_by_a_crash_are_removed_unless_in_use(tmp_path, monkeypatch
     old = tmp_path / "pv-icloudpd-old"
     old.mkdir()
     (old / "icloudpd-photo-error.json").write_text("signed link")
+    os.utime(old, (1, 1))
+    starting = tmp_path / "pv-icloudpd-new"     # icloudpd is about to be started in it
+    starting.mkdir()
     other = tmp_path / "somebody-elses"
     other.mkdir()
     proc = IcloudpdProcess([sys.executable, "-c", "input()"], []).start()
     try:
         used = next(p for p in tmp_path.glob("pv-icloudpd-*") if p != old)
         process.remove_leftover_folders()
-        assert not old.exists() and other.exists()
+        assert not old.exists() and other.exists() and starting.exists()
+        os.utime(used, (1, 1))                  # a sign-in window left open for a long time
+        process.remove_leftover_folders()
         if sys.platform == "win32":
             assert used.exists() and proc.running
     finally:
