@@ -51,12 +51,12 @@ Every forbidden option has its own test.
 
 ## Files and paths
 
-- Filenames from iCloud are untrusted. They are normalised, stripped of characters Windows
-  forbids, kept clear of reserved names (`CON`, `NUL`, `COM1`...), and limited to 255 UTF-16 units
-  with the extension preserved.
-- `safe_join` refuses absolute paths, drive letters, UNC prefixes and `..`, and confirms the
-  resolved path stays inside the backup folder.
-- Long paths get the `\\?\` prefix on Windows.
+- Filenames from iCloud are untrusted. icloudpd, not iPhotoVault, chooses the file names on disk
+  and removes the characters Windows forbids.
+- iPhotoVault only records, checks and moves files that it finds inside the backup folder.
+- iPhotoVault does nothing special for paths longer than Windows' usual limit of 260
+  characters. A photo whose path gets too long can fail to download; it is then counted as
+  failed. Choose a backup folder with a short path.
 
 ## Network
 
