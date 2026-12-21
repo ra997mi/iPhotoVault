@@ -583,6 +583,7 @@ def test_setups_choice_shows_in_settings(tmp_path, monkeypatch):
         finally:
             c.close()
 
+    assert main(["--data-dir", str(root), "--init"]) == 0        # Setup's first step
     assert main(["--data-dir", str(root), "--unregister-startup"]) == 0 and setting() is False
     assert main(["--data-dir", str(root), "--register-startup"]) == 0 and setting() is True
 
@@ -590,6 +591,7 @@ def test_setups_choice_shows_in_settings(tmp_path, monkeypatch):
 def test_updates_from_the_app_do_not_run_the_first_install_steps():
     from pathlib import Path
     iss = Path(__file__).parents[1].joinpath("installer", "PhotoVault.iss").read_text(encoding="utf-8")
+    assert 0 < iss.index('Parameters: "--init"') < iss.index('Parameters: "--unregister-startup"')
     lines = [l for l in iss.splitlines() if "register-startup" in l and "Check:" in l]
     assert len(lines) == 2 and all("Check: not IsRelaunch" in l for l in lines)
     assert any("--refresh-startup" in l and l.endswith("Check: IsRelaunch") for l in iss.splitlines())

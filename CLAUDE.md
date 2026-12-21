@@ -5,7 +5,7 @@ to local or external storage. Python 3.12+, PySide6, SQLite, icloudpd 1.36.2 as 
 engine, PyInstaller + Inno Setup for the installer.
 
 ## Status (1.1.0, released 2026-12-20)
-- All 10 milestones from the original brief are implemented; 605 tests (2 skip on Windows:
+- All 10 milestones from the original brief are implemented; 606 tests (2 skip on Windows:
   Linux-only checks), about 5 minutes. Builds and passes all tests on Windows 11.
 - Tested by the owner with a real Apple account (sign-in, 2FA, backups). Further real-account
   tests only with the owner's go-ahead.

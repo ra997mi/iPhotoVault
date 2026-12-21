@@ -22,6 +22,7 @@
 - "Backup could not run" is notified when the folder is not writable or the engine is missing.
 - No empty console window when Windows starts.
 - An update started from the app keeps your choice about starting with Windows.
+- Uninstalling with "Yes, remove my data" no longer leaves an empty data folder behind.
 
 **Sign-in**
 - Cancel works during the first moments of a sign-in. A mistyped password no longer replaces the

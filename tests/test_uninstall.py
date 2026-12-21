@@ -41,6 +41,19 @@ def test_cli_has_remove_app_data():
     assert build_parser().parse_args(["--remove-app-data"]).remove_app_data
 
 
+def test_last_uninstall_steps_do_not_create_the_data_folder_again(tmp_path, monkeypatch):
+    """After "Yes", the uninstaller still stops the worker and removes the startup task."""
+    from app.main import main
+    from app.scheduler import windows_task
+    calls = []
+    monkeypatch.setattr(windows_task, "apply_setting", lambda on: calls.append(on) or (True, "ok"))
+    root = tmp_path / "pv"
+    assert main(["--data-dir", str(root), "--stop-worker"]) == 0
+    assert main(["--data-dir", str(root), "--unregister-startup"]) == 0
+    assert calls == [False]                                     # the task is still removed
+    assert not root.exists()
+
+
 def test_uninstaller_asks_and_keeps_by_default():
     iss = (Path(__file__).resolve().parents[1] / "installer" / "PhotoVault.iss").read_text("utf-8")
     assert "--remove-app-data" in iss

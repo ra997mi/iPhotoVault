@@ -304,6 +304,18 @@ def main(argv: list[str] | None = None) -> int:
         print("Removed: " + (", ".join(removed) or "nothing"))
         return 0
 
+    if (args.stop_worker or args.unregister_startup) and not paths.database_file.exists():
+        # The uninstaller's last steps, after it removed the data: opening the database here
+        # would create the whole data folder again. Without one, no worker is running either.
+        chosen = {k for k in ACTIONS if getattr(args, k)}
+        if chosen <= {"stop_worker", "unregister_startup"}:
+            if args.unregister_startup:
+                from app.scheduler import windows_task
+                ok, msg = windows_task.apply_setting(False)
+                print(msg)
+                return 0 if ok else 1
+            return 0
+
     ctx = bootstrap(paths, console_logging=False)
     try:
         accounts = AccountService(ctx.accounts, ctx.apple_password_store)
