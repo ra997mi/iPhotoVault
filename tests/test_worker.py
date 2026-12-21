@@ -196,7 +196,7 @@ def test_worker_offline_then_resumes(wctx, fake_cloud):
     online = {"v": False}
     clock = Clock()
     w = make_worker(wctx, fake_cloud, online=lambda: online["v"], clock=clock)
-    w.tick()
+    tick_until_idle(w)
     assert WorkerClient(wctx.db).state()["status"] == "waiting_network"
     assert [k for k, _, _ in w.notes.sent] == [Kind.OFFLINE]
     online["v"] = True

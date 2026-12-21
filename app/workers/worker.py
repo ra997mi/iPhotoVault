@@ -114,6 +114,7 @@ class WorkerService:
         self._first_sign_in: set[int] = set()   # added in the app, waiting for its first sign-in
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
+        self._back_online = threading.Event()   # set by the backup's thread, announced by tick()
         self._result: SyncResult | None = None
         self._unclosed: set[int] = set()        # accounts whose last run crashed: close its record
         self._running_mode: SyncMode | None = None
@@ -256,6 +257,7 @@ class WorkerService:
     def tick(self) -> None:
         self._handle_commands()
         self._apply_settings()
+        self._announce_online()
         self._collect_finished()
         self._close_crashed_runs()
         self._check_auth_recovered()
@@ -468,27 +470,24 @@ class WorkerService:
         if sch.blocked_reason == "auth_required" and mode != SyncMode.VERIFY:
             self._set_status(account_id, "auth_required", MESSAGES[Outcome.AUTH_REQUIRED])
             return
-        if mode != SyncMode.VERIFY and not self._online(s.connection_timeout_s):
-            sch.record(mode, Outcome.OFFLINE)
-            self._set_status(account_id, "waiting_network", MESSAGES[Outcome.OFFLINE])
-            self._notify(account_id, Kind.OFFLINE, "Internet connection lost",
-                         MESSAGES[Outcome.OFFLINE])
-            return
-        if self.notifier.resolve(Kind.OFFLINE):     # network state is shared
-            self._notify(account_id, Kind.RESUMED, "Backup resumed",
-                         "Back online - backing up again.")
-
         self._cancel = threading.Event()
         self._result = None
         self._running_mode = mode
         self._running_account = account_id
-        self._set_status(account_id, "syncing",
-                         f"{mode.value.replace('_', ' ').capitalize()} running")
+        if mode == SyncMode.VERIFY:                  # others: once the internet is there
+            self._show_running()
         log.info("Starting %s backup of account %s (%s)", mode.value, account_id,
                  "manual" if manual else "scheduled")
         name = self._accounts[account_id]["name"]
 
         def target() -> None:
+            # On this thread: without a network the check can take a minute, and the worker
+            # must go on showing that it is alive.
+            if mode != SyncMode.VERIFY:
+                if not self._online(s.connection_timeout_s):
+                    self._result = SyncResult(Outcome.OFFLINE, MESSAGES[Outcome.OFFLINE], mode)
+                    return
+                self._back_online.set()
             tctx = actx.clone_for_thread()
             chan = WorkerChannel(tctx.db)
             try:
@@ -504,6 +503,18 @@ class WorkerService:
 
         self._thread = threading.Thread(target=target, name=f"sync-{mode.value}", daemon=True)
         self._thread.start()
+
+    def _show_running(self) -> None:
+        self._set_status(self._running_account, "syncing",
+                         f"{self._running_mode.value.replace('_', ' ').capitalize()} running")
+
+    def _announce_online(self) -> None:
+        if self._back_online.is_set():
+            self._back_online.clear()
+            self._show_running()
+            if self.notifier.resolve(Kind.OFFLINE):     # network state is shared
+                self._notify(self._running_account, Kind.RESUMED, "Backup resumed",
+                             "Back online - backing up again.")
 
     def _online(self, timeout: int) -> bool:
         try:

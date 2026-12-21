@@ -1,5 +1,7 @@
 """One thing that goes wrong in the worker must not take anything else with it."""
 
+import threading
+
 from app.database.connection import DatabaseLockedError
 from app.database.repositories import SyncRepository
 from app.workers.ipc import WorkerClient
@@ -51,3 +53,45 @@ def test_a_run_whose_end_could_not_be_written_is_closed(wctx, fake_cloud, monkey
     assert [j["status"] for j in jobs] == ["failed"] and jobs[0]["error_message"]
     assert WorkerClient(wctx.db).state()["last_result"]["outcome"] == "failed"
     assert wctx.sync.has_gap()                      # so the next run is a full one
+
+
+def test_a_slow_online_check_does_not_stop_the_heartbeat(wctx, fake_cloud):
+    """Without internet the check can take a minute; after 20 s without a sign of life the
+    window says that the background backup is not running."""
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow_check():
+        asked.set()
+        assert answer.wait(5), "tick() waited for the online check"
+        return False
+
+    w = make_worker(wctx, fake_cloud, online=slow_check)
+    try:
+        w.tick()                    # comes back although the check still waits for its answer
+        assert asked.wait(10)
+        w.tick()
+        assert WorkerClient(wctx.db).state()["status"] != "syncing"     # nothing is backed up yet
+    finally:
+        answer.set()
+    tick_until_idle(w)
+    assert WorkerClient(wctx.db).state()["status"] == "waiting_network"
+    assert fake_cloud.calls() == []
+
+
+def test_back_online_is_said_when_the_backup_starts(wctx, fake_cloud):
+    online = {"v": False}
+    clock = Clock()
+    w = make_worker(wctx, fake_cloud, online=lambda: online["v"], clock=clock)
+    tick_until_idle(w)
+    online["v"] = True
+    fake_cloud.set(delay=0.3)
+    clock.advance(120)
+    w.tick()
+    for _ in range(200):
+        w.tick()
+        if len(w.notes.sent) > 1:
+            break
+        w._thread and w._thread.join(0.05)
+    assert [title for _, title, _ in w.notes.sent][:2] == ["Internet connection lost", "Backup resumed"]
+    assert w.busy                                   # said at the start, not after the backup
+    tick_until_idle(w)
