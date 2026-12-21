@@ -392,6 +392,17 @@ def test_removed_legacy_account_is_not_adopted_again(paths, memory_store, tmp_pa
     ctx.close()
 
 
+def test_removing_an_account_typed_with_capitals_forgets_it(paths, memory_store, tmp_path):
+    from app.services.app_context import adopt_current_account
+    ctx = _boot(paths, memory_store)
+    ctx.settings_service.update(apple_id="Me@Example.com", backup_folder=str(tmp_path / "B"))
+    a = adopt_current_account(ctx)
+    ctx.db.execute("UPDATE accounts SET account_identifier='Me@Example.com' WHERE id=?", (a,))
+    _service(ctx, memory_store).remove_account(a, auth_factory=_auth_factory(memory_store))
+    assert ctx.settings_service.load().apple_id == ""
+    ctx.close()
+
+
 def test_remove_refused_while_backup_runs(paths, memory_store, tmp_path):
     from app.workers.locks import FileLock
     ctx, a, b = _with_sara(paths, memory_store, tmp_path)

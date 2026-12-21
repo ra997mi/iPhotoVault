@@ -336,6 +336,7 @@ def test_dashboard_lists_accounts(gctx, family, qtbot, window):
 
 def test_back_up_now_names_selected_account(gctx, family, qtbot, window):
     import json
+    gctx.accounts.set_auth_status(family, "authenticated")
     win = window()
     win.select_account(family)
     win.client.is_alive = lambda: True   # no worker runs in tests

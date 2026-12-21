@@ -42,6 +42,9 @@ def run_gui(paths: AppPaths | None = None, *, start_worker: bool = True) -> int:
     if start_worker:
         from app.workers.launcher import ensure_worker_running
         ensure_worker_running(window.client)
+        # Again once a worker that was killed (e.g. by Setup) no longer looks alive.
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(25_000, window, lambda: ensure_worker_running(window.client))
     try:
         return app.exec()
     finally:

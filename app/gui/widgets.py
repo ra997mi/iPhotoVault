@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 from PySide6.QtCore import QPointF, Qt, QUrl
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen,
@@ -25,6 +26,25 @@ def human_bytes(n: float | int | None) -> str:
     return f"{n:.1f} TB"
 
 
+def local_time(dt: datetime) -> datetime:
+    """`dt` in this PC's time zone. Windows cannot convert dates before 1970: those get
+    today's standard offset, which is close enough for a date."""
+    try:
+        return dt.astimezone()
+    except (OSError, OverflowError):
+        return dt.astimezone(timezone(timedelta(seconds=-time.timezone)))
+
+
+def utc_midnight(year: int, month: int, day: int) -> str:
+    """The start of a day on this PC, written as the database writes capture dates (UTC)."""
+    try:
+        start = datetime(year, month, day).astimezone(timezone.utc)
+    except (OSError, OverflowError):
+        start = datetime(year, month, day, tzinfo=timezone(timedelta(seconds=-time.timezone))) \
+            .astimezone(timezone.utc)
+    return start.isoformat(timespec="seconds")
+
+
 def human_time(iso: str | None, *, relative: bool = True) -> str:
     if not iso:
         return "—"
@@ -34,7 +54,7 @@ def human_time(iso: str | None, *, relative: bool = True) -> str:
         return iso
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    local = dt.astimezone()
+    local = local_time(dt)
     if relative:
         delta = (datetime.now(timezone.utc) - dt).total_seconds()
         future = delta < 0

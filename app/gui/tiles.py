@@ -17,11 +17,14 @@ SPACING = 4
 
 
 def month_title(when: str | None) -> str:
-    """ "December 2026" for an ISO date, "Date unknown" when there is none."""
+    """ "December 2026" for an ISO date (the month on this PC), "Date unknown" when there is none."""
+    from app.gui.widgets import local_time
     try:
-        d = datetime.fromisoformat((when or "")[:10])
+        d = datetime.fromisoformat(when or "")
     except ValueError:
         return "Date unknown"
+    if d.tzinfo is not None:
+        d = local_time(d)
     return f"{d:%B} {d.year}"
 
 

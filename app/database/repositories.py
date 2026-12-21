@@ -287,7 +287,7 @@ class MediaRepository:
     def search(self, *, text: str = "", media_types: tuple[str, ...] = (), date_from: str | None = None,
                date_to: str | None = None, album: str | None = None, newest_first: bool = True,
                extensions: tuple[str, ...] = (), limit: int = 500, offset: int = 0,
-               hidden: bool | None = None):
+               hidden: bool | None = None, version: str | None = None):
         """hidden=True: only iCloud Hidden-album items (stored under Hidden\\); False: none of
         them; None: everything."""
         sql = ["SELECT m.* FROM media m"]
@@ -304,6 +304,9 @@ class MediaRepository:
         if text:
             sql.append("AND m.filename LIKE ? ESCAPE '\\'")
             params.append("%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if version:
+            sql.append("AND m.asset_version = ?")
+            params.append(version)
         if media_types:
             sql.append(f"AND m.media_type IN ({','.join('?' * len(media_types))})")
             params.extend(media_types)
@@ -457,10 +460,31 @@ class SyncRepository:
         return self.db.query_all(f"SELECT * FROM sync_jobs WHERE 1=1{scope} "
                                  "ORDER BY id DESC LIMIT ?", (*p, limit))
 
+    def has_gap(self) -> bool:
+        """True when a run since the last complete scan was cut short after it had saved
+        something, or left files behind. iCloud lists newest first and a quick check stops at
+        photos that are already saved, so it would never reach the older ones still missing."""
+        scope, p = self._scope()
+        full = "('full_scan','rescan','retry_failed')"
+        row = self.db.query_one(
+            "SELECT 1 FROM sync_jobs j LEFT JOIN sync_history h ON h.job_id=j.id "
+            f"WHERE j.job_type IN ('incremental','full_scan','rescan','retry_failed'){scope} "
+            "AND j.id > (SELECT COALESCE(MAX(id), 0) FROM sync_jobs WHERE status='completed' "
+            f"AND job_type IN {full}{scope}) "
+            "AND ((j.status='completed' AND h.files_failed > 0) "
+            "OR (j.status IN ('failed','cancelled') AND h.files_downloaded > 0) "
+            "OR (j.status='failed' AND h.id IS NULL)) LIMIT 1", (*p, *p))
+        return row is not None
+
     def last_successful(self):
-        scope, p = self._jobs_of_account("job_id")
-        return self.db.query_one(f"SELECT * FROM sync_history WHERE succeeded=1{scope} "
-                                 "ORDER BY completed_at DESC LIMIT 1", p)
+        """The last run that looked in iCloud: checking the local library or reading albums
+        is not a backup."""
+        scope, p = self._scope()
+        return self.db.query_one(
+            "SELECT * FROM sync_history WHERE succeeded=1 AND (job_id IS NULL OR job_id IN "
+            f"(SELECT id FROM sync_jobs WHERE job_type NOT IN ('verify','albums','auth'){scope})) "
+            + ("" if self.account_id is None else "AND job_id IS NOT NULL ")
+            + "ORDER BY completed_at DESC LIMIT 1", p)
 
 # ---------------------------------------------------------------- settings (raw)
 class SettingsRepository:

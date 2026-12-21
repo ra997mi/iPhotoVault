@@ -190,7 +190,7 @@ class SetupWizard(QDialog):
         later = QHBoxLayout()
         self.later_button = QPushButton("Sign in later")
         self.later_button.setFlat(True)
-        self.later_button.clicked.connect(lambda: self._go(self.ready_step))
+        self.later_button.clicked.connect(self._sign_in_later)
         later.addStretch(1)
         later.addWidget(self.later_button)
         v.addLayout(later)
@@ -200,6 +200,7 @@ class SetupWizard(QDialog):
         self.ready_text = label("")
         v.addWidget(self.ready_text)
         self.automatic = Toggle("Back up automatically (checks for new photos regularly)")
+        self.automatic.clicked.connect(self._save_automatic)
         v.addWidget(self.automatic)
         v.addStretch(1)
         buttons = QHBoxLayout()
@@ -383,10 +384,26 @@ class SetupWizard(QDialog):
         self.start_button.setEnabled(self.signed_in)
         self.start_button.setDefault(self.signed_in)
 
+    def _sign_in_later(self) -> None:
+        self._stop_sign_in()
+        self._go(self.ready_step)
+
+    def _stop_sign_in(self) -> None:
+        """A sign-in left waiting for its code would keep the iCloud session locked."""
+        if self.auth is not None and self.auth.busy:
+            self.auth.cancel()
+
+    def _save_automatic(self, on: bool) -> None:
+        """At once, so closing the window with X keeps the choice too."""
+        if self.account_id is not None:
+            self.win.base_ctx.accounts.update_profile(self.account_id, enabled=int(on))
+            self.win.client.send("accounts_changed")
+
     def _finish(self, *, start: bool) -> None:
         if self.account_id is None:
             self.reject()
             return
+        self._stop_sign_in()
         self.win.base_ctx.accounts.update_profile(self.account_id,
                                                   enabled=int(self.automatic.isChecked()))
         self.win.client.send("accounts_changed")
@@ -394,8 +411,7 @@ class SetupWizard(QDialog):
         self.accept()
 
     def reject(self) -> None:
-        if self.auth is not None and self.auth.busy:
-            self.auth.cancel()
+        self._stop_sign_in()
         if self.account_id is not None:      # the account exists: show it, sign in later
             self.finished_setup.emit(self.account_id, False)
         super().reject()

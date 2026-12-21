@@ -270,9 +270,23 @@ class MainWindow(QMainWindow):
     def back_up_now(self) -> None:
         """Back up the account shown: its first backup reads the whole library."""
         first = not self.ctx.sync.has_completed(["full_scan", "rescan", "retry_failed"])
-        payload = {"account_id": self.ctx.account_id} if self.ctx.account_id is not None else None
-        if self.client.send("full_scan" if first else "sync_now", payload) > 0 and self.client.is_alive():
+        if self.request_backup("full_scan" if first else "sync_now") and self.client.is_alive():
             self.toast("Backup started")
+
+    def request_backup(self, command: str) -> bool:
+        """Ask the worker for a run of the account shown. Without a valid sign-in only the
+        local library check can work: anything else leads to the Account page."""
+        from app.services.account_service import needs_sign_in
+        account_id = self.ctx.account_id
+        if account_id is not None and command != "verify" \
+                and needs_sign_in(self.ctx.accounts.get(account_id)):
+            self.toast("Sign in to iCloud first")
+            self.go("account")
+            return False
+        self.client.send(command, {"account_id": account_id} if account_id is not None else None)
+        if not self.client.is_alive():
+            self.toast("Background backup is not running. Start it on the Home page.")
+        return True
 
     def _restore_place(self) -> None:
         s = self.window_settings

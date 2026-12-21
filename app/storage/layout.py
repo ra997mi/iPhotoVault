@@ -18,9 +18,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-PHOTO_EXT = {".heic", ".heif", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".gif", ".webp", ".bmp"}
-RAW_EXT = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2"}
-VIDEO_EXT = {".mov", ".mp4", ".m4v", ".avi", ".3gp", ".hevc"}
+PHOTO_EXT = {".heic", ".heif", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".gif", ".webp", ".bmp",
+             ".avif", ".jxl", ".jp2"}
+RAW_EXT = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2",
+           ".crw", ".nrw", ".pef", ".srw"}
+VIDEO_EXT = {".mov", ".mp4", ".m4v", ".avi", ".3gp", ".hevc",
+             ".3g2", ".mpg", ".mpeg", ".mkv", ".mts", ".m2ts", ".webm"}
 IGNORED_PREFIXES = (".", "~$")
 TEMP_SUFFIXES = (".pvpart", ".pvtmp", ".part")
 
@@ -105,9 +108,19 @@ class LibraryLayout:
             return self._own_dirs()
         return self._own_dirs() + self.hidden._own_dirs()
 
+    def scan_dirs(self) -> list[Path]:
+        """media_dirs(), and Videos\\ and LivePhotos\\ also when new files no longer go there:
+        what they hold is still backed up and must stay verified."""
+        dirs = self.media_dirs()
+        for base in (self.base, self.hidden.base):
+            dirs += [d for d in (base / "Videos", base / "LivePhotos") if d not in dirs]
+        return dirs
+
     def ensure(self) -> None:
         for d in self._own_dirs():   # Hidden\ is created by icloudpd when there is something to put there
             d.mkdir(parents=True, exist_ok=True)
+        # Also marks the folder as an iPhotoVault backup (see AccountService.check_new_folder).
+        self.database_snapshot_dir.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
     def forget_resolved_root() -> None:
@@ -124,8 +137,8 @@ class LibraryLayout:
         if name.startswith(IGNORED_PREFIXES) or name.lower().endswith(TEMP_SUFFIXES):
             return None
         ext = path.suffix.lower()
-        in_live = self.separate_live_photos and (_is_inside(path, self.live_dir)
-                                                 or _is_inside(path, self.hidden.live_dir))
+        in_live = _is_inside(path, self.base / "LivePhotos") \
+            or _is_inside(path, self.hidden.base / "LivePhotos")
         if ext in VIDEO_EXT:
             stem = path.stem.upper()
             if in_live or stem.endswith("_HEVC"):

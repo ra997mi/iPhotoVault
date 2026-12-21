@@ -13,6 +13,7 @@ holds up the others.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
@@ -41,6 +42,10 @@ MANUAL_MODES = {"full_scan": SyncMode.FULL, "retry_failed": SyncMode.RETRY_FAILE
                 "rescan": SyncMode.RESCAN, "verify": SyncMode.VERIFY, "albums": SyncMode.ALBUMS}
 ICLOUD_HOSTS = (("www.icloud.com", 443), ("p01-ckdatabase.icloud.com", 443))
 AUTH_BLOCKING = ("expired", "failed", "needs_mfa")
+# A backup somebody asked for that ends like this is tried again by itself, as the messages
+# say, also for an account that is out of automatic backups.
+WAITING = {Outcome.OFFLINE, Outcome.ICLOUD_UNAVAILABLE, Outcome.STALLED, Outcome.BUSY,
+           Outcome.DESTINATION_UNAVAILABLE, Outcome.AUTH_REQUIRED, Outcome.AUTH_FAILED}
 
 
 def _never_signed_in(row) -> bool:
@@ -85,6 +90,7 @@ class WorkerService:
                  clock: Callable[[], float] = time.time, startup_delay_s: float = 60,
                  updates: UpdateAgent | None = None) -> None:
         self.ctx = ctx
+        self._created_at = utc_now()
         self.channel = WorkerChannel(ctx.db)
         self._notify_target = notifier or LogNotifier()
         # Network problems are shared; every other problem is de-duplicated per account,
@@ -101,6 +107,7 @@ class WorkerService:
         self._configured_count = 0
         self._no_account = Scheduler(clock=clock)      # used while no account is set up
         self._queue: deque[tuple[int, SyncMode]] = deque()
+        self._asked: dict[int, SyncMode] = {}          # requested backups not finished yet
         self._paused = False
         self._first_sign_in: set[int] = set()   # added in the app, waiting for its first sign-in
         self._thread: threading.Thread | None = None
@@ -151,6 +158,7 @@ class WorkerService:
                              "apple_id": row["account_identifier"]}
         self._accounts = accounts
         self._queue = deque(q for q in self._queue if q[0] in self.schedulers)
+        self._asked = {aid: m for aid, m in self._asked.items() if aid in self.schedulers}
 
     def _new_scheduler(self, row, delay_s: float) -> Scheduler:
         sch = Scheduler(clock=self.clock)
@@ -161,6 +169,8 @@ class WorkerService:
         sch.last_verify_at = max((_ts(r["completed_at"]) for r in verify if r),
                                  default=sch.last_full_at)
         sch.paused = self._paused
+        needed = self.ctx.db.query_one("SELECT value FROM worker_state WHERE key='full_needed'")
+        sch.full_needed = bool(needed) and row["id"] in json.loads(needed["value"])
         if row["auth_status"] in AUTH_BLOCKING or _never_signed_in(row):
             sch.blocked_reason = "auth_required"
             if _never_signed_in(row):
@@ -197,6 +207,11 @@ class WorkerService:
             self.updates.rebind(self.ctx, self.channel)
         log.info("Background worker started (pid %s)", os.getpid())
         try:
+            # No other worker is running, so nothing is really in progress (a killed worker's
+            # heartbeat can still look fresh when bootstrap() checks it).
+            self.ctx.media.reset_interrupted()
+            self.ctx.sync.abandon_running()
+            self.channel.drop_old("shutdown", self._created_at)
             folders = {r["backup_folder"] for r in self.ctx.accounts.configured()}
             folders.add(self.ctx.settings.backup_folder)
             for folder in sorted(f for f in folders if f):
@@ -250,13 +265,19 @@ class WorkerService:
 
     def _next_run(self) -> tuple[int, SyncMode, bool] | None:
         """(account_id, mode, manual) of the backup to run next: a queued request first,
-        then the first due, unblocked schedule in position order. Changes nothing.
+        then one that is waiting to go on, then the first due, unblocked schedule in position
+        order. Changes nothing.
         Nothing starts while an update is pending."""
         if self.updates.holds_backups():
             return None
         if self._queue:
             account_id, mode = self._queue[0]
             return account_id, mode, True
+        for account_id, mode in self._asked.items():
+            sch = self.schedulers[account_id]
+            if not self._paused and sch.blocked_reason in ("", "auto_sync_off") \
+                    and self.clock() >= sch.next_run_at:
+                return account_id, mode, False
         for account_id, sch in self.schedulers.items():
             if account_id in self._enabled and sch.due():
                 return account_id, sch.next_mode(), False
@@ -281,6 +302,9 @@ class WorkerService:
                 result = self._request(payload, MANUAL_MODES[cmd], retry=cmd == "retry_failed")
             elif cmd == "pause":
                 self._set_paused(True)
+                self._restart_after = False
+                self._asked.update(self._queue)     # go on after "resume"
+                self._queue.clear()
                 self.stop_current()
                 self.channel.publish(paused=True)
             elif cmd == "resume":
@@ -290,10 +314,15 @@ class WorkerService:
                 self.channel.publish(paused=False)
             elif cmd == "stop":
                 self._queue.clear()
+                self._asked.clear()
+                self._restart_after = False
                 self.stop_current()
             elif cmd == "restart":
-                self._restart_after = True
-                self.stop_current()
+                if self.busy:
+                    self._restart_after = True
+                    self.stop_current()
+                else:
+                    result = "nothing is running"
             elif cmd == "auth_changed":
                 self._check_auth_recovered(force=True)
             elif cmd in ("reload_settings", "accounts_changed"):
@@ -314,11 +343,13 @@ class WorkerService:
 
     def _request(self, payload: dict, mode: SyncMode | None, *, retry: bool = False) -> str:
         """Queue a backup for the account in the payload (enabled or not), or for every
-        account in automatic backups.
-        mode None ("Back up now") uses each account's next scheduled kind."""
+        account in automatic backups - for all of them when none is.
+        mode None ("Back up now") uses each account's next scheduled kind, except that it
+        always looks in iCloud, also when the weekly library check is due."""
         account_id = payload.get("account_id")
         if account_id is None:
-            targets = [aid for aid in self.schedulers if aid in self._enabled]
+            targets = [aid for aid in self.schedulers if aid in self._enabled] \
+                or list(self.schedulers)
             if not self._configured_count:
                 self._not_configured()
         elif account_id in self.schedulers:
@@ -333,6 +364,8 @@ class WorkerService:
                 media.reset_failed()
                 media.requeue_missing()
             run_mode = mode or sch.next_mode()
+            if mode is None and run_mode == SyncMode.VERIFY:
+                run_mode = SyncMode.INCREMENTAL
             if sch.blocked_reason == "auth_required" and run_mode != SyncMode.VERIFY:
                 blocked = True
             elif mode is None:
@@ -354,6 +387,19 @@ class WorkerService:
         self._paused = paused
         for sch in self._all_schedules():
             sch.paused = paused
+        if not paused and self._status == "paused":
+            self._status = "idle"
+
+    def _automatic(self, account_id: int) -> bool:
+        """Both switches are on: Settings > Back up automatically, and the account's own."""
+        return account_id in self._enabled and self.ctx.settings.auto_sync
+
+    def _settle(self, account_id: int | None, outcome: Outcome) -> None:
+        """A requested backup is done with, unless it only waits for something."""
+        if outcome in WAITING or (outcome == Outcome.CANCELLED
+                                  and (self._paused or self.updates.holds_backups())):
+            return
+        self._asked.pop(account_id, None)
 
     def stop_current(self, wait: bool = False) -> None:
         if self.busy:
@@ -382,7 +428,10 @@ class WorkerService:
             self._refresh_accounts()
             return
         s = actx.settings
+        if manual:
+            self._asked[account_id] = mode
         if not s.apple_id or not s.backup_folder:
+            self._settle(account_id, Outcome.NOT_CONFIGURED)
             sch.record(mode, Outcome.NOT_CONFIGURED)
             self._set_status(account_id, "not_configured", MESSAGES[Outcome.NOT_CONFIGURED])
             return
@@ -439,9 +488,11 @@ class WorkerService:
                                          self._running_mode or SyncMode.INCREMENTAL)
         account_id, self._running_account = self._running_account, None
         self._running_mode = None
+        self._settle(account_id, res.outcome)
         sch = self.schedulers.get(account_id)
         if sch is not None:
-            sch.record(res.mode, res.outcome, needs_full_scan=res.needs_full_scan)
+            sch.record(res.mode, res.outcome, needs_full_scan=res.needs_full_scan,
+                       retry_after_s=res.retry_after_s)
             if res.outcome in (Outcome.AUTH_REQUIRED, Outcome.AUTH_FAILED):
                 # Stays blocked until a real sign-in sets it back to "authenticated".
                 self.ctx.accounts.set_auth_status(account_id, "expired")
@@ -462,8 +513,8 @@ class WorkerService:
         self.channel.publish(last_result=last_result)
         if self._restart_after:
             self._restart_after = False
-            if sch is not None:
-                sch.run_now()
+            if sch is not None and res.outcome == Outcome.CANCELLED:
+                self._queue.appendleft((account_id, res.mode))
         if self._paused:
             self._status = "paused"
 
@@ -506,7 +557,9 @@ class WorkerService:
                                                   "your warning level.")
         else:
             n.resolve(Kind.STORAGE_LOW)
-        if o in (Outcome.PARTIAL, Outcome.FAILED, Outcome.STALLED):
+        if o in (Outcome.PERMISSION_DENIED, Outcome.ENGINE_MISSING):
+            notify(Kind.DOWNLOAD_FAILED, "Backup could not run", res.message)
+        elif o in (Outcome.PARTIAL, Outcome.FAILED, Outcome.STALLED):
             notify(Kind.DOWNLOAD_FAILED, "Some downloads failed", res.message)
         elif o == Outcome.SUCCESS:
             n.resolve(Kind.DOWNLOAD_FAILED)
@@ -535,8 +588,10 @@ class WorkerService:
                 self._notifier_for(account_id).resolve(Kind.AUTH_EXPIRED)
                 first = account_id in self._first_sign_in
                 self._first_sign_in.discard(account_id)
-                self._notify(account_id, Kind.RESUMED, "Backup starting" if first else "Backup resumed",
-                             "Signed in - backing up." if first else "Signed in again - backing up.")
+                if not self._paused and (self._automatic(account_id) or account_id in self._asked):
+                    self._notify(account_id, Kind.RESUMED,
+                                 "Backup starting" if first else "Backup resumed",
+                                 "Signed in - backing up." if first else "Signed in again - backing up.")
                 self._set_status(account_id, "idle")
 
     # ------------------------------------------------------------- status for the GUI
@@ -553,8 +608,16 @@ class WorkerService:
                     status = "auth_required"
             out.append({"id": account_id, "name": info["name"], "apple_id": info["apple_id"],
                         "status": status, "message": info["message"],
-                        "last_result": info["last_result"], "queued": account_id in queued})
+                        "last_result": info["last_result"], "queued": account_id in queued,
+                        "next_run_at": self._next_run_of(account_id)})
         return out
+
+    def _next_run_of(self, account_id: int) -> str | None:
+        """When this account's schedule starts its next backup (None: not by itself)."""
+        if self.busy and account_id == self._running_account or not self._automatic(account_id):
+            return None
+        wait = self.schedulers[account_id].seconds_until_due()
+        return _iso(self.clock() + wait) if wait is not None else None
 
     def _publish(self, status: str | None = None) -> None:
         if status:
@@ -578,4 +641,6 @@ class WorkerService:
             next_run_at=_iso(self.clock() + wait) if wait is not None and not self.busy
             and not no_automatic else None,
             next_mode=next_sch.next_mode().value,
+            # kept over a restart: files that went missing are only found by a full scan
+            full_needed=[aid for aid, sch in self.schedulers.items() if sch.full_needed],
             accounts=self._account_entries())

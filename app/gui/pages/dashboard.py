@@ -28,6 +28,16 @@ STATUS_TEXT = {
 }
 
 
+def idle_text(sync: SyncRepository, last_ok, outcome: str | None) -> tuple[str, str]:
+    """What "nothing is running" means for an account's photos."""
+    if sync.has_gap():
+        return "warn", ("Some files could not be downloaded" if outcome == "partial"
+                        else "Last backup did not finish")
+    if last_ok is None:
+        return "idle", "No backup yet"
+    return STATUS_TEXT["idle"]
+
+
 class DashboardPage(Page):
     """Home: is my backup safe, is it working, do I need to do anything?"""
 
@@ -154,8 +164,8 @@ class DashboardPage(Page):
         self.content.addStretch(1)
 
         c = win.client
-        self.b_retry.clicked.connect(lambda: c.send("retry_failed", self._for_account()))
-        self.b_full.clicked.connect(lambda: c.send("full_scan", self._for_account()))
+        self.b_retry.clicked.connect(lambda: win.request_backup("retry_failed"))
+        self.b_full.clicked.connect(lambda: win.request_backup("full_scan"))
         self.b_open.clicked.connect(self._open_folder)
         self._recent_marker = None
         self.apply_look(win.palette_)
@@ -197,11 +207,6 @@ class DashboardPage(Page):
         self.recent.set_items(rows, root or Path("."), self.win.thumbs)
         self.recent_box.setVisible(bool(rows))
 
-    def _for_account(self) -> dict | None:
-        """Payload naming the account shown (None before the first account is set up)."""
-        account_id = self.win.ctx.account_id
-        return {"account_id": account_id} if account_id is not None else None
-
     def account_changed(self) -> None:
         try:
             self.refresh(self.win.client.state())
@@ -213,17 +218,27 @@ class DashboardPage(Page):
         self.accounts_table.setVisible(len(entries) > 1)
         self.accounts_table.setRowCount(len(entries))
         for i, e in enumerate(entries):
-            finished = (e.get("last_result") or {}).get("finished_at")
-            if not finished:
-                last_ok = SyncRepository(self.win.ctx.db, e["id"]).last_successful()
-                finished = last_ok["completed_at"] if last_ok else None
+            sync = SyncRepository(self.win.ctx.db, e["id"])
+            last_ok = sync.last_successful()
+            finished = last_ok["completed_at"] if last_ok else None
             status = STATUS_TEXT.get(e.get("status"), ("idle", e.get("status") or ""))[1]
+            if e.get("status") == "idle":
+                status = idle_text(sync, last_ok, self._outcome(sync))[1]
             if e.get("queued") and e.get("status") != "syncing":
                 status = "Waiting for its turn"
             for k, v in enumerate([e.get("name") or e.get("apple_id", ""),
                                    human_time(finished) if finished else "Never", status]):
                 self.accounts_table.setItem(i, k, QTableWidgetItem(v))
         self.accounts_table.resizeColumnsToContents()
+
+    @staticmethod
+    def _outcome(sync: SyncRepository) -> str | None:
+        """"partial" when the last backup finished but left files behind (also after a restart)."""
+        for job in sync.jobs(10):
+            if job["job_type"] not in ("verify", "albums", "auth"):
+                h = sync.db.query_one("SELECT files_failed FROM sync_history WHERE job_id=?", (job["id"],))
+                return "partial" if h and h["files_failed"] and job["status"] != "cancelled" else None
+        return None
 
     def _open_folder(self) -> None:
         folder = self.win.ctx.settings.backup_folder
@@ -248,6 +263,7 @@ class DashboardPage(Page):
             prog = {}                        # another account is backing up
         last = (mine.get("last_result") if mine else state.get("last_result")) or {}
         detail = (mine or state).get("message", "")
+        nxt = (mine if mine and "next_run_at" in mine else state).get("next_run_at")
         account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
         # Two switches: Settings > Back up automatically (all accounts) and the account's own
         # "Include in automatic backups". next_run_at is the worker's next run over the
@@ -271,9 +287,10 @@ class DashboardPage(Page):
                 detail += f" · {prog['current']}"
         elif status == "idle":
             last_ok = ctx.sync.last_successful()
-            nxt = state.get("next_run_at")
+            kind, text = idle_text(ctx.sync, last_ok, self._outcome(ctx.sync))
             when = human_time(last_ok["completed_at"]) if last_ok else "not yet"
-            plan = f"next {human_time(nxt)}" if nxt and auto else auto_off
+            plan = (auto_off if not auto else f"next {human_time(nxt)}" if nxt else
+                    "next after the backup that is running now")
             detail = f"Last backup {when} · {plan}"
         elif status == "stopped":
             detail = "Backups only run while the background worker is running. It starts automatically when you sign in to Windows."
@@ -295,7 +312,7 @@ class DashboardPage(Page):
                   "waiting_destination": ("Choose folder", "account"),
                   "stopped": ("Start background backup", "_start_worker"),
                   "syncing": ("Pause", "pause")}.get(status)
-        if paused:
+        if paused and status not in ("stopped", "not_configured"):
             action = ("Resume", "resume")
         self.main_action.setText(action[0] if action else "Back up now")
         self._action = action[1] if action else "sync"
@@ -328,7 +345,7 @@ class DashboardPage(Page):
         by_status = ctx.media.counts_by_status()
         failed_now = by_status.get("failed", 0) + by_status.get("missing", 0)
         self.c_failed.set(f"{last.get('failed', 0) + failed_now:,}", "retried automatically")
-        self.b_retry.setVisible(failed_now > 0)
+        self.b_retry.setVisible(failed_now + last.get("failed", 0) > 0)
         self.c_used.set(human_bytes(ctx.media.total_bytes_stored()))
         if s.backup_folder:
             try:
@@ -338,7 +355,6 @@ class DashboardPage(Page):
                 self.c_free.set("—", "drive not available")
         last_ok = ctx.sync.last_successful()
         self.c_last.set(human_time(last_ok["completed_at"]) if last_ok else "Never")
-        nxt = state.get("next_run_at")
         self.c_next.set(human_time(nxt) if nxt and auto and status not in ("paused", "auth_required")
                         else "—",
                         f"every {s.sync_interval_minutes} min" if auto else

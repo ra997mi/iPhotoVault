@@ -13,12 +13,14 @@ Quick status from a command prompt:
 |---|---|
 | "iCloud sign-in needed" | Apple ended the session. iCloud Account > Sign in, enter the code. |
 | "Apple did not accept the Apple ID or password" | Check both on iCloud.com. If you changed your Apple ID password, sign in again with the new one. |
-| "Apple is refusing sign-ins from iPhotoVault for now" | Apple answered "503" because there were many sign-ins in a short time (each *Check connection* counts, and so does each sign-in after a reset). Your password was not checked. Wait a few hours (overnight is safest), then press *Sign in* once. Retrying sooner can keep the block going. |
+| "Apple is refusing sign-ins from iPhotoVault for now" | Apple answered "503" because there were many sign-ins in a short time (each *Check connection* counts, and so does each sign-in after a reset). Your password was not checked. Wait a few hours (overnight is safest), then press *Sign in* once. Retrying sooner can keep the block going. Automatic backups wait 3 hours before they try again. |
 | "iCloud web access is turned off" | iPhone: Settings > your name > iCloud > turn on *Access iCloud Data on the Web*. |
 | Code not accepted | Codes expire quickly. Sign in again to get a new one. |
 | "Background backup is not running" | Click *Start background backup* on the Home page, or run `photovault-cli --register-startup` and sign out/in of Windows. |
 | "Backup drive not available" | Reconnect the drive (same letter) or Settings > Storage > Change folder…. PhotoVault never marks files missing while the drive is absent. |
 | "The backup drive is full" | Free space or move the backup to a larger drive (Settings > Storage > Change folder… with copy). |
+| "Last backup did not finish" | It was stopped or interrupted. The next backup walks the whole library to fetch the rest; *Back up now* starts it at once. |
+| "Backup could not run" | The backup folder cannot be written to, or the download engine is missing. The notification says which. |
 | "No internet connection" | PhotoVault retries automatically (1, 2, 4… minutes). |
 | "The download engine is missing" | Reinstall PhotoVault; antivirus may have quarantined `_internal\engine\icloudpd.exe`. |
 | Downloads stopped after an iCloud change | A newer icloudpd may be needed: update PhotoVault. `--status` shows the engine version. |

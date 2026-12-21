@@ -36,7 +36,7 @@ SMART_ALBUMS_SHOWN = ("Favorites", "Videos", "Live", "Panoramas", "Screenshots",
                       "Bursts", "Slo-mo", "Time-lapse", "Portrait", "Long Exposure", "Animated")
 MAX_FETCH = 40 * 1024 * 1024        # a medium JPEG is a few MB; refuse anything absurd
 MAX_THUMB = 2 * 1024 * 1024
-QUIET_LOGGERS = ("app.vendor", "urllib3")   # they log URLs (signed links) at DEBUG
+QUIET_LOGGERS = ("app.vendor", "pyicloud_ipd", "urllib3")   # they log URLs (signed links) at DEBUG
 
 
 class SessionExpired(Exception):

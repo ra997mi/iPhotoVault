@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QFormLayout, QHB
 
 from app.gui.tiles import HEADER_ROLE, SizeSlider, make_grid, month_title
 from app.gui.widgets import (Card, Page, breakable, human_bytes, human_time, open_path,
-                             show_in_folder)
+                             show_in_folder, utc_midnight)
 from app.storage.layout import is_hidden_path
 
 PAGE_SIZE = 400
@@ -354,14 +354,14 @@ class MediaBrowser(QWidget):
         self._marker = self.win.ctx.media.change_marker()
         _, types, exts = self.filters[self.kind.currentIndex()]
         name = self.filters[self.kind.currentIndex()][0]
-        text = self.search.text().strip()
-        if name == "Edited versions":
-            text = text or "-adjusted"
+        first, last = self.date_from.date(), self.date_to.date().addDays(1)
+        self._show_details(None)      # the item shown may belong to another account or filter
         self.model.set_query(
-            text=text, media_types=types, extensions=exts, album=self.album, hidden=self.hidden,
+            text=self.search.text().strip(), version="adjusted" if name == "Edited versions" else None,
+            media_types=types, extensions=exts, album=self.album, hidden=self.hidden,
             newest_first=self.sort.currentIndex() == 0,
-            date_from=self.date_from.date().toString("yyyy-MM-dd") if self.use_from.isChecked() else None,
-            date_to=self.date_to.date().addDays(1).toString("yyyy-MM-dd") if self.use_to.isChecked() else None)
+            date_from=utc_midnight(first.year(), first.month(), first.day()) if self.use_from.isChecked() else None,
+            date_to=utc_midnight(last.year(), last.month(), last.day()) if self.use_to.isChecked() else None)
         self._show_count()
 
     def _show_details(self, idx) -> None:

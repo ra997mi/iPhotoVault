@@ -44,8 +44,9 @@ class WorkerClient:
         return out
 
     def is_alive(self) -> bool:
-        beat = self.state().get("heartbeat")
-        if not beat:
+        state = self.state()
+        beat = state.get("heartbeat")
+        if not beat or state.get("status") == "stopped":   # its last words are fresh too
             return False
         try:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(beat["at"])).total_seconds()
@@ -64,6 +65,9 @@ class WorkerChannel:
         self.db = db
 
     def take_commands(self) -> list[tuple[int, str, dict]]:
+        # Asked every second: an idle worker only reads.
+        if self.db.query_one("SELECT 1 FROM worker_commands WHERE taken_at IS NULL LIMIT 1") is None:
+            return []
         with self.db.transaction() as c:
             rows = c.execute("SELECT id, command, payload FROM worker_commands WHERE taken_at IS NULL "
                              "ORDER BY id").fetchall()
@@ -75,6 +79,13 @@ class WorkerChannel:
                       "(SELECT COALESCE(MAX(id), 0) - 500 FROM worker_commands)")
         return [(r["id"], r["command"], json.loads(r["payload"]) if r["payload"] else {})
                 for r in rows]
+
+    def drop_old(self, command: str, before: str) -> None:
+        """Forget requests meant for a worker that is gone (e.g. "shutdown")."""
+        with self.db.transaction() as c:
+            c.execute("UPDATE worker_commands SET taken_at=?, done_at=?, result='too late' "
+                      "WHERE taken_at IS NULL AND command=? AND created_at < ?",
+                      (utc_now(), utc_now(), command, before))
 
     def complete(self, command_id: int, result: str = "ok") -> None:
         with self.db.transaction() as c:

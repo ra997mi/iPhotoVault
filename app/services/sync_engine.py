@@ -46,6 +46,9 @@ log = logging.getLogger(__name__)
 # Built-in iCloud views that are not user albums (album listing skips them).
 SMART_ALBUMS = {"All Photos", "Recently Deleted", "Hidden", "Recents", "Library"}
 MIN_FREE_BYTES = 1 * GB
+REFUSED_RETRY_S = 3 * 3600           # after Apple's HTTP 503; every try counts against us
+REFUSED_MESSAGE = ("Apple is refusing sign-ins from iPhotoVault for now, usually after many in a "
+                   "short time. iPhotoVault will try again in about 3 hours.")
 
 
 class SyncMode(str, enum.Enum):
@@ -87,6 +90,7 @@ class SyncResult:
     errors: list[str] = field(default_factory=list)
     needs_full_scan: bool = False
     low_space: bool = False
+    retry_after_s: int = 0           # Apple refuses for now: leave it alone this long
     index: IndexResult | None = None
 
 
@@ -133,7 +137,10 @@ class SyncEngine:
 
         if not s.backup_folder or (mode != SyncMode.VERIFY and not s.apple_id):
             return SyncResult(Outcome.NOT_CONFIGURED, MESSAGES[Outcome.NOT_CONFIGURED], mode)
-        dest = check_destination(s.backup_folder, create=True,
+        # Only the first backup creates the folder. Later, a folder that is gone means the drive
+        # is not there, even when another disk has its letter.
+        first = not self.ctx.media.counts_by_status().get("completed")
+        dest = check_destination(s.backup_folder, create=first,
                                  warn_percent=s.storage_warning_percent,
                                  warn_min_bytes=s.storage_warning_min_gb * GB)
         if dest.state in (DestinationState.MISSING, DestinationState.NOT_A_DIRECTORY,
@@ -151,9 +158,10 @@ class SyncEngine:
         layout = LibraryLayout.from_settings(s.backup_folder, s)
         layout.ensure()
 
-        if mode == SyncMode.INCREMENTAL and not self.ctx.sync.has_completed(
-                ["full_scan", "rescan", "retry_failed"]):
-            mode = SyncMode.FULL  # first backup must walk the whole library
+        if mode == SyncMode.INCREMENTAL and (not self.ctx.sync.has_completed(
+                ["full_scan", "rescan", "retry_failed"]) or self.ctx.sync.has_gap()):
+            # The first backup, and the one after an interrupted run, walk the whole library.
+            mode = SyncMode.FULL
             self.progress.mode = mode.value
 
         job_id = self.ctx.sync.create_job(mode.value, account_id)
@@ -197,6 +205,14 @@ class SyncEngine:
                     self._event(job_id, "warning",
                                 f"{len(idx.missing)} file(s) are missing from the backup folder; "
                                 "they will be downloaded again.")
+                if idx.unreadable:
+                    self._event(job_id, "warning",
+                                f"{len(idx.unreadable)} file(s) or folder(s) could not be read and were "
+                                f"not checked this time, for example {idx.unreadable[0]}")
+                for rel in idx.not_moved[:20]:
+                    self._event(job_id, "error", f"{rel} is damaged but could not be moved to "
+                                                 "Quarantine. Is it open in another program?")
+                result.files_failed += len(idx.not_moved)
                 result.needs_full_scan = bool(idx.quarantined or idx.missing)
                 if idx.cancelled:
                     result.outcome = Outcome.CANCELLED
@@ -320,6 +336,7 @@ class SyncEngine:
                 flags["auth"] = Outcome.AUTH_FAILED
             elif k in (Ev.SERVICE_UNAVAILABLE, Ev.APPLE_REFUSING):
                 flags["unavailable"] = True
+                flags["refused"] = flags.get("refused") or k == Ev.APPLE_REFUSING
             elif k == Ev.LISTING_INCOMPLETE:
                 flags["incomplete"] = True
                 self._queued_events.append((job_id, "warning", ev.message))
@@ -404,8 +421,10 @@ class SyncEngine:
             result.outcome = flags["auth"]
         elif stalled:
             result.outcome = Outcome.STALLED
-        elif flags["unavailable"] and not result.files_downloaded:
+        elif flags["unavailable"] and not (result.files_downloaded and flags["all_done"]):
             result.outcome = Outcome.ICLOUD_UNAVAILABLE
+            if flags.get("refused"):
+                result.retry_after_s, result.message = REFUSED_RETRY_S, REFUSED_MESSAGE
         elif flags["net"] and not result.files_downloaded and not flags["all_done"]:
             result.outcome = Outcome.OFFLINE
         elif code == 0 and (flags["all_done"] or flags["incomplete"]):
@@ -436,7 +455,9 @@ class SyncEngine:
                                       commands.list_albums_args(apple_id, self.ctx.session_dir, s),
                                       on_prompt=lambda p, t: listing.stop())
             listing.start()
-            if listing.wait(timeout=600) != 0:
+            if _wait_for(listing, 600, cancel) != 0:
+                if cancel.is_set():
+                    return
                 self._event(job_id, "warning", "Could not read the album list from iCloud.")
                 return
             lines = [l.strip() for l in listing.lines]
@@ -458,7 +479,9 @@ class SyncEngine:
                         on_event=lambda ev: paths.append(ev.data["path"]) if ev.kind == Ev.PRINTED_PATH else None,
                         on_prompt=lambda p, t: proc.stop())
                     proc.start()
-                    if proc.wait(timeout=1800) != 0:
+                    if _wait_for(proc, 1800, cancel) != 0:
+                        if cancel.is_set():
+                            return
                         self._event(job_id, "warning", f"Could not list album '{name}'.")
                         continue
                     ids = []
@@ -510,6 +533,17 @@ class SyncEngine:
                 except OSError as cleanup_exc:
                     log.warning("Could not remove the unfinished database copy: %s",
                                 cleanup_exc)
+
+
+def _wait_for(proc: IcloudpdProcess, timeout_s: float, cancel: threading.Event) -> int | None:
+    """Exit code of a listing, or None when it was stopped: too slow, or a pause or shutdown
+    (which must not wait for a long album)."""
+    deadline = time.monotonic() + timeout_s
+    while not proc.wait_exit(0.5):
+        if cancel.is_set() or time.monotonic() > deadline:
+            proc.stop()
+            return None
+    return proc.wait(timeout=30)
 
 
 def _remove_sqlite_file(path: Path) -> None:

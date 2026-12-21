@@ -38,7 +38,8 @@ from app.storage.disk import check_destination
 
 ACTIONS = ("init", "status", "set_backup_folder", "set_apple_id", "save_password",
            "forget_password", "export_settings", "import_settings", "sign_in", "sync",
-           "register_startup", "unregister_startup", "stop_worker", "remove_app_data")
+           "register_startup", "unregister_startup", "refresh_startup",
+           "stop_worker", "remove_app_data")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,6 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
                                       "verify", "albums"])
     p.add_argument("--register-startup", action="store_true")
     p.add_argument("--unregister-startup", action="store_true")
+    p.add_argument("--refresh-startup", action="store_true",
+                   help="used after an update: renew the startup task if there is one")
     p.add_argument("--stop-worker", action="store_true", help="ask the background worker to exit")
     p.add_argument("--remove-app-data", action="store_true",
                    help="used by the uninstaller: forget all accounts and saved passwords and "
@@ -343,6 +346,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.register_startup or args.unregister_startup:
             from app.scheduler import windows_task
             ok, msg = windows_task.apply_setting(bool(args.register_startup))
+            print(msg)
+            if ok or args.unregister_startup:      # Settings shows what Setup was told
+                ctx.settings_service.update(start_with_windows=bool(args.register_startup))
+            if not ok:
+                return 1
+        if args.refresh_startup:
+            from app.scheduler import windows_task
+            ok, msg = windows_task.refresh()
             print(msg)
             if not ok:
                 return 1

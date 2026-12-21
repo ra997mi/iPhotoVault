@@ -144,6 +144,7 @@ class AccountPage(Page):
         self.b_save.clicked.connect(self._save)
         self.b_folder.clicked.connect(self._change_folder)
         self.b_remove.clicked.connect(self._remove)
+        self.enabled.clicked.connect(self._switch_automatic)
         self._load()
 
     # ------------------------------------------------------------- accounts
@@ -183,6 +184,28 @@ class AccountPage(Page):
 
     def account_changed(self) -> None:
         self._load()
+
+    def refresh(self, state: dict) -> None:
+        """The worker may find that the sign-in has expired while this page says "Signed in".
+        Only the sign-in state is updated: edits in the form stay."""
+        auth, row = self.auth, self._row()
+        if auth.busy or row is None or auth.status.state != AuthState.SIGNED_IN:
+            return
+        stored = {"expired": AuthState.EXPIRED, "failed": AuthState.FAILED}.get(row["auth_status"])
+        if stored is not None:
+            auth._force(stored, "Sign in again to continue backing up.")
+
+    def _switch_automatic(self, on: bool) -> None:
+        """Works at once, like the switch it is (Home sends people here for it)."""
+        ctx = self.win.ctx
+        if not self._scoped():
+            return
+        ctx.accounts.update_profile(ctx.account_id, enabled=int(on))
+        self.win.client.send("accounts_changed")
+        if on and not ctx.settings.auto_sync:
+            self.win.toast("Also turn on \u201cBack up automatically\u201d in Settings")
+        else:
+            self.win.toast(f"Automatic backups of this account are {'on' if on else 'off'}")
 
     def _stop_backup_of_this_account(self) -> None:
         """Free this account's iCloud session; another account's backup keeps running."""
@@ -349,7 +372,7 @@ class AccountPage(Page):
         try:
             service.remove_account(ctx.account_id, auth_factory=auth_factory)
         except RuntimeError:
-            self.message.setText(f"A backup of {name} is running. Stop it on the Home page, "
+            self.message.setText(f"A backup of {name} is running. Stop it on the Activity page, "
                                  "then remove the account.")
             return
         self._auths.pop(str(ctx.session_dir), None)

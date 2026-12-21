@@ -86,6 +86,7 @@ class ChangeFolderDialog(QDialog):
         target = self.path.text().strip()
         if not target:
             return
+        self._account_id = self.win.ctx.account_id
         self._was_paused = bool(self.win.client.state().get("paused"))
         self.win.client.send("pause")
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -119,7 +120,8 @@ class ChangeFolderDialog(QDialog):
             self.reject()
             return
         self.win.client.send("reload_settings")
-        account_id = self.win.ctx.account_id
+        account_id = self._account_id
+        self.win.accounts_changed()        # Photos and Videos open files from the new folder
         self.win.client.send("full_scan", {"account_id": account_id} if account_id else None)
         QMessageBox.information(self, "Backup folder changed",
                                 f"Copied {res.copied:,} file(s) ({human_bytes(res.bytes_copied)}), "
@@ -133,10 +135,15 @@ class ChangeFolderDialog(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
 
     def _cancel(self) -> None:
+        self.reject()
+
+    def reject(self) -> None:
+        """Cancel, Esc and the X: a running copy is stopped first (_done reports it)."""
         if self.thread and self.thread.isRunning():
             self.thread.cancel.set()
+            self.status.setText("Stopping…")
             return
-        self.reject()
+        super().reject()
 
 
 class StoragePage(Page):
@@ -233,6 +240,10 @@ class StoragePage(Page):
             self.space.setValue(int(used / st.total_bytes * 1000))
             self.space_text.setText(f"{human_bytes(st.free_bytes)} free of {human_bytes(st.total_bytes)} · "
                                     f"iPhotoVault uses {human_bytes(ctx.media.total_bytes_stored())}")
+        else:                              # e.g. unplugged: no numbers of another account's drive
+            self.space.setRange(0, 1000)
+            self.space.setValue(0)
+            self.space_text.setText("")
         by_bytes, by_count = ctx.media.bytes_by_type(), ctx.media.completed_counts_by_type()
         for card, key in ((self.c_photos, "photo"), (self.c_videos, "video"),
                           (self.c_live, "live_photo_video"), (self.c_raw, "raw")):

@@ -80,6 +80,10 @@ class DevicesPage(Page):
         super().showEvent(e)
         self.load()
 
+    def account_changed(self) -> None:
+        if self.isVisible():
+            self.load()
+
     def load(self) -> None:
         from app.services.account_service import AccountService
         ctx = self.win.ctx

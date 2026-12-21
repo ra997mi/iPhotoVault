@@ -9,6 +9,7 @@ from app.icloud.auth import AuthService, AuthState, InvalidTransition
 from app.icloud.commands import auth_args, download_args
 from app.icloud.locator import locate
 from app.icloud.output_parser import Ev, Prompt, detect_prompt, parse_line
+from app.security.credentials import apple_id_secret_name
 from app.security.icloudpd_guard import UnsafeIcloudpdArgument
 from app.storage.layout import LibraryLayout
 from app.workers.locks import FileLock
@@ -359,3 +360,59 @@ def test_code_prompt_notifies_once_with_its_details(auth, fake_cloud):
     assert len(needs) == 1
     assert needs[0].sms_options and needs[0].sms_options == auth.status.sms_options
     assert needs[0].code_via_sms is False
+
+
+# ------------------------------------------------ what a check or a cancel leaves behind
+@pytest.fixture
+def db_log(auth):
+    log = []
+    auth.on_db_status = lambda apple_id, status: log.append(status)
+    return log
+
+
+def test_a_check_that_could_not_be_made_changes_no_record(auth, fake_cloud, db_log):
+    """Offline, the check says nothing about the session: it must not turn "expired" back
+    into "authenticated" (the worker would start signing in again)."""
+    fake_cloud.set(auth="network")
+    auth._force(AuthState.SIGNED_IN)
+    auth.check_session("me@example.com")
+    assert db_log == [] and "internet" in auth.status.message
+
+
+def test_a_good_check_after_an_expired_session_is_recorded(auth, db_log):
+    """Otherwise the page says "Signed in" while backups stay blocked."""
+    auth._force(AuthState.EXPIRED)
+    assert auth.check_session("me@example.com") == AuthState.SIGNED_IN
+    assert db_log[-1] == "authenticated"
+
+
+def test_wrong_password_does_not_replace_the_saved_one(auth, fake_cloud, memory_store):
+    name = apple_id_secret_name("me@example.com")
+    memory_store.set_secret(name, "good-password")
+    fake_cloud.set(auth="badpw")
+    auth.sign_in("me@example.com", "typo")
+    auth.wait(30)
+    assert memory_store.get_secret(name) == "good-password"
+
+
+def test_wrong_first_password_is_not_kept(auth, fake_cloud, memory_store):
+    fake_cloud.set(auth="badpw")
+    auth.sign_in("me@example.com", "typo")
+    auth.wait(30)
+    assert memory_store.get_secret(apple_id_secret_name("me@example.com")) is None
+
+
+def test_cancel_before_icloudpd_starts_contacts_nobody(auth, fake_cloud):
+    """e.g. while a stopping backup still uses the session: no code may reach the iPhone."""
+    from app.workers.locks import FileLock
+    other = FileLock(auth.session_lock.path)
+    assert other.acquire()
+    try:
+        auth.sign_in("me@example.com", "pw-123456")
+        time.sleep(0.3)
+        auth.cancel()
+        assert auth.wait(10).state == AuthState.SIGNED_OUT
+        assert not auth.busy
+    finally:
+        other.release()
+    assert fake_cloud.calls() == []

@@ -50,6 +50,10 @@ class _Job(QRunnable):
             self.signals.done.emit(self.generation, self.on_done, result)
 
 
+MIN_VISIBLE = 40          # "only items not in backup": look further until this many are found
+MAX_AUTO_PAGES = 20
+
+
 class CloudModel(QAbstractListModel):
     def __init__(self, page) -> None:
         super().__init__()
@@ -332,7 +336,9 @@ class ICloudPage(Page):
         self.album_box.setMinimumWidth(180)
         self.album_box.currentIndexChanged.connect(lambda _i: self._open_album())
         self.only_missing = QCheckBox("Show only items not in backup")
-        self.only_missing.toggled.connect(self._apply_filter)
+        self.only_missing.toggled.connect(self._filter_toggled)
+        self._auto_pages = 0
+        self._marker = self._signed_in_at = None
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.restart)
         self.status = label("", sub=True, wrap=False)
@@ -411,8 +417,23 @@ class ICloudPage(Page):
     # ------------------------------------------------------------- lifecycle
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if not self.started:
-            self.restart()
+        if not self.started or (self.notice.isVisibleTo(self) and self._sign_in_time() != self._signed_in_at):
+            self.restart()          # also after signing in again on the Account page
+        elif self.win.ctx.media.change_marker() != self._marker:
+            self._read_backup()     # a backup ran meanwhile: new ticks
+            self._apply_filter()
+            self._show_count()
+            self.view.viewport().update()
+
+    def _sign_in_time(self) -> str | None:
+        ctx = self.win.ctx
+        row = ctx.accounts.get(ctx.account_id) if ctx.account_id is not None else None
+        return row["last_authenticated"] if row and row["auth_status"] == "authenticated" else None
+
+    def _read_backup(self) -> None:
+        media = self.win.ctx.media
+        self._marker = media.change_marker()
+        self.model.index_ = BackupIndex.for_account(media)
 
     def account_changed(self) -> None:
         self.started = False
@@ -432,7 +453,8 @@ class ICloudPage(Page):
         self._thumbs.clear()
         self._pending.clear()
         self._failed_thumbs.clear()
-        self.model.index_ = BackupIndex.for_account(self.win.ctx.media)
+        self._signed_in_at = self._sign_in_time()
+        self._read_backup()
         self.status.setText("Connecting to iCloud…")
         self.library = LIBRARY_FACTORY(self.win.ctx)
         lib = self.library
@@ -478,14 +500,31 @@ class ICloudPage(Page):
     def _add(self, items) -> None:
         self.model.add(items)
         self._apply_filter()
+        if not self.model.loading:
+            self._show_count()
+
+    def _show_count(self) -> None:
         shown = len(self.model.items)
         found = sum(self.model.index_.has(i) for i in self.model.items)
         self.status.setText(f"{shown:,} of {self.model.total:,} shown · {found:,} found in backup")
 
+    def _filter_toggled(self) -> None:
+        self._auto_pages = 0
+        self._apply_filter()
+
     def _apply_filter(self) -> None:
         hide = self.only_missing.isChecked()
+        visible = 0
         for row in range(self.model.rowCount()):
-            self.view.setRowHidden(row, hide and self.model.in_backup(row))
+            hidden = hide and self.model.in_backup(row)
+            self.view.setRowHidden(row, hidden)
+            visible += not hidden
+        # The view asks for more only when it is scrolled, which an (almost) empty one cannot be.
+        # Every page is a request to Apple, so this stops after a while; ticking again goes on.
+        if hide and visible < MIN_VISIBLE and self._auto_pages < MAX_AUTO_PAGES \
+                and self.model.canFetchMore():
+            self._auto_pages += 1
+            self.model.fetchMore()
 
     # ------------------------------------------------------------- thumbnails and view
     def thumb(self, item) -> QPixmap:

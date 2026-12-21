@@ -9,7 +9,9 @@ After every icloudpd run the indexer walks the backup folder:
   format check, is moved to Quarantine\\ (never deleted) so icloudpd downloads a
   fresh copy on the next full scan;
 - recorded files that have disappeared are marked missing - but only when the
-  backup drive itself is present, so unplugging a drive never looks like data loss.
+  backup drive itself is present and every folder could be listed, so unplugging a drive
+  or a read error never looks like data loss;
+- files that cannot be read right now are reported and left alone.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -47,13 +49,17 @@ class IndexResult:
     rehashed: int = 0
     quarantined: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)   # files or folders, right now
+    not_moved: list[str] = field(default_factory=list)    # damaged, but could not go to Quarantine
     duplicates_found: int = 0
     cancelled: bool = False
 
 
 def _capture_date(mtime: float) -> str:
     # icloudpd sets each file's modification time to the photo's creation date.
-    return datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds")
+    # (fromtimestamp() fails on Windows for dates before 1970.)
+    return (datetime(1970, 1, 1, tzinfo=timezone.utc)
+            + timedelta(seconds=int(mtime // 1))).isoformat(timespec="seconds")
 
 
 def make_record(rel: str, media_type: str, version: str, st: os.stat_result, digest: str) -> dict:
@@ -69,11 +75,11 @@ class LibraryIndexer:
         self.layout = layout
         self.account_id = account_id
 
-    def iter_media_files(self):
-        for base in self.layout.media_dirs():
+    def iter_media_files(self, onerror: Callable[[OSError], None] | None = None):
+        for base in self.layout.scan_dirs():
             if not base.exists():
                 continue
-            for dirpath, dirnames, filenames in os.walk(base):
+            for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
                 for name in filenames:
                     path = Path(dirpath) / name
@@ -115,7 +121,8 @@ class LibraryIndexer:
                 for rec in batch:
                     record([rec])
 
-        for path, (media_type, version) in self.iter_media_files():
+        folder_errors: list[OSError] = []
+        for path, (media_type, version) in self.iter_media_files(folder_errors.append):
             if cancel and cancel.is_set():
                 res.cancelled = True
                 flush()
@@ -126,6 +133,7 @@ class LibraryIndexer:
             try:
                 st = path.stat()
             except OSError:
+                res.unreadable.append(rel)
                 continue
             row = known.get(rel.lower())
             if row and not full_verify and row["file_size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns:
@@ -133,7 +141,12 @@ class LibraryIndexer:
                 continue
             if progress:
                 progress(rel, res.scanned)
-            ok, reason = looks_valid(path)
+            try:
+                ok, reason = looks_valid(path)
+            except OSError as exc:
+                log.warning("Cannot read %s: %s", rel, exc.strerror)
+                res.unreadable.append(rel)
+                continue
             if not ok:
                 flush()
                 self._quarantine(path, rel, row["id"] if row else None, reason, res)
@@ -146,6 +159,7 @@ class LibraryIndexer:
                 return res
             except OSError as exc:
                 log.warning("Cannot read %s: %s", rel, exc.strerror)
+                res.unreadable.append(rel)
                 continue
             if row and row["sha256"] != digest:
                 flush()
@@ -163,7 +177,11 @@ class LibraryIndexer:
                 flush()
         flush()
 
-        if self.layout.root.exists():  # drive present: absent files are really missing
+        for exc in folder_errors:
+            log.warning("Cannot list a backup folder: %s", exc)
+            res.unreadable.append(str(exc.filename or "a folder"))
+        # Drive present and every folder listed: absent files are really missing.
+        if not folder_errors and self.layout.root.exists():
             with self.media.db.transaction():
                 for key, row in known.items():
                     if key not in seen:
@@ -179,8 +197,14 @@ class LibraryIndexer:
         try:
             atomic_move(path, dest)
         except OSError as exc:
-            log.error("Could not move damaged file %s aside: %s", rel, exc)
-            return
+            # e.g. the longer path passes Windows' limit: try a short one before giving up
+            dest = self.layout.quarantine_dir / f"{parts[-1][:80]}.{stamp}"
+            try:
+                atomic_move(path, dest)
+            except OSError:
+                log.error("Could not move damaged file %s aside: %s", rel, exc)
+                res.not_moved.append(rel)
+                return
         log.warning("Moved damaged file %s to Quarantine (%s)", rel, reason)
         res.quarantined.append(rel)
         if media_id:

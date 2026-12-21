@@ -14,15 +14,23 @@ from pathlib import Path
 from typing import Callable
 
 from app.config import ScopedSettingsService
-from app.database.repositories import AccountRepository
+from app.database.repositories import AccountRepository, MediaRepository
 from app.security.path_safety import is_absolute_any
 from app.security.credentials import (CredentialError, CredentialStore, apple_id_reference,
                                       apple_id_secret_name, normalize_apple_id)
 from app.storage.disk import DestinationState, check_destination
+from app.storage.layout import LibraryLayout
 from app.workers.locks import FileLock
 
 log = logging.getLogger(__name__)
 
+
+
+def needs_sign_in(row) -> bool:
+    """True when a backup of this account could only fail: it must sign in first. (An account
+    from before accounts were tracked may hold a session although its record says nothing.)"""
+    return row is not None and (row["auth_status"] in ("expired", "failed", "needs_mfa") or (
+        row["auth_status"] == "signed_out" and row["session_dir"] is not None))
 
 
 def local_drives() -> dict[str, int]:
@@ -117,10 +125,36 @@ class AccountService:
                 return f"That folder is inside the backup folder of {who}."
             if _is_inside(other, new):
                 return f"That folder contains the backup folder of {who}."
+        foreign = self._foreign_media(Path(folder), exclude_account)
+        if foreign:
+            return (f"That folder already holds other photos or videos (in {foreign}), which would get "
+                    "mixed with the backup. Choose or create an empty folder, such as "
+                    f"{Path(folder) / 'iPhotoVault'}.")
         status = check_destination(folder, create=True)
         if status.state in (DestinationState.NOT_WRITABLE, DestinationState.MISSING,
                             DestinationState.NOT_A_DIRECTORY):
             return status.message
+        return None
+
+    def _foreign_media(self, folder: Path, account: int | None) -> str | None:
+        """The name of a media folder in `folder` with files that are not from an iPhotoVault
+        backup (which has a Database folder) nor from an interrupted copy of this account's."""
+        layout = LibraryLayout(folder)
+        if layout.database_snapshot_dir.is_dir():
+            return None
+        known: set[str] | None = None
+        for base in layout.scan_dirs():
+            for dirpath, _, names in os.walk(base):
+                for name in names:
+                    path = Path(dirpath) / name
+                    if not layout.classify(path):
+                        continue
+                    if known is None:
+                        rows = MediaRepository(self.accounts.db, account).completed_for_account(account) \
+                            if account is not None else []
+                        known = {r["local_path"].lower() for r in rows}
+                    if str(path.relative_to(folder)).lower() not in known:
+                        return str(base.relative_to(folder))
         return None
 
     def _backup_inside(self, folder: Path) -> bool:
@@ -187,7 +221,7 @@ class AccountService:
             base = base.base
         current = base.load()
         clear = {}
-        if normalize_apple_id(current.apple_id or "") == apple_id:
+        if normalize_apple_id(current.apple_id or "") == normalize_apple_id(apple_id):
             clear.update(apple_id="", backup_folder="")
         elif row["backup_folder"] and current.backup_folder and \
                 _norm(current.backup_folder) == _norm(row["backup_folder"]):

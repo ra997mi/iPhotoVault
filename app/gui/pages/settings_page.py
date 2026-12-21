@@ -283,7 +283,9 @@ class SettingsPage(Page):
         old = ctx.settings
         new = replace(old, **self.values())
         has_files = self.win.base_ctx.media.total_bytes_stored() > 0   # the layout is shared
-        if has_files and (new.folder_structure != old.folder_structure or new.file_naming != old.file_naming):
+        if has_files and any(getattr(new, k) != getattr(old, k) for k in (
+                "folder_structure", "file_naming", "separate_videos_folder",
+                "separate_live_photos_folder")):
             ans = QMessageBox.warning(
                 self, "Layout change", "Changing the folder layout or file names means icloudpd will "
                 "download your whole library again in the new layout (your existing files stay where "

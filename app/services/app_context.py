@@ -160,8 +160,11 @@ def bootstrap(paths: AppPaths | None = None, *, credentials: CredentialStore | N
                                 else create_apple_password_store())
 
     media, sync = MediaRepository(db), SyncRepository(db)
-    recovered = {"media_requeued": media.reset_interrupted(),
-                 "jobs_abandoned": sync.abandon_running()}
+    from app.workers.ipc import WorkerClient
+    recovered = {"media_requeued": 0, "jobs_abandoned": 0}
+    if not WorkerClient(db).is_alive():     # a running worker's backup is not an interrupted one
+        recovered = {"media_requeued": media.reset_interrupted(),
+                     "jobs_abandoned": sync.abandon_running()}
     if any(recovered.values()):
         log.info("Recovered after unclean shutdown: %s", recovered)
 

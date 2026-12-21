@@ -26,6 +26,7 @@ class ActivityPage(Page):
     def __init__(self, win) -> None:
         super().__init__("Activity", "Every backup run and what happened.")
         self.win = win
+        self._was_syncing = False
         c = win.client
         actions = QHBoxLayout()
         buttons = [("Sync now", "sync_now"), ("Full rescan", "rescan"), ("Retry failed", "retry_failed"),
@@ -37,9 +38,11 @@ class ActivityPage(Page):
                 b.clicked.connect(lambda _=False: confirm(
                     self, "Full rescan", "Walk the whole iCloud library and re-check every file on "
                                          "disk? This can take a long time for large libraries.")
-                    and c.send("rescan"))
-            else:
+                    and win.request_backup("rescan"))
+            elif cmd in ("stop", "restart"):         # whatever is running now
                 b.clicked.connect(lambda _=False, cmd=cmd: c.send(cmd))
+            else:
+                b.clicked.connect(lambda _=False, cmd=cmd: win.request_backup(cmd))
             actions.addWidget(b)
         actions.addStretch(1)
         self.content.addLayout(actions)
@@ -62,8 +65,10 @@ class ActivityPage(Page):
             self.load()
 
     def refresh(self, state: dict) -> None:
-        if state.get("status") == "syncing":
+        syncing = state.get("status") == "syncing"
+        if syncing or self._was_syncing:             # once more when it has ended
             self.load()
+        self._was_syncing = syncing
 
     def load(self) -> None:
         ctx = self.win.ctx

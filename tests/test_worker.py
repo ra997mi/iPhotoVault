@@ -542,6 +542,7 @@ def test_first_sign_in_is_not_called_again(wctx, fake_cloud, tmp_path):
     tick_until_all_done(w)
     b = AccountService(wctx.accounts, wctx.apple_password_store, wctx.paths,
                        ctx=wctx).add_account("sara@example.com", "Sara", str(tmp_path / "Sara"))
+    wctx.accounts.update_profile(b, enabled=1)      # the wizard's "Back up automatically"
     WorkerClient(wctx.db).send("accounts_changed")
     tick_until_all_done(w)
     fake_cloud.set(users={"sara@example.com": {"assets": []}})
@@ -550,3 +551,78 @@ def test_first_sign_in_is_not_called_again(wctx, fake_cloud, tmp_path):
     tick_until_all_done(w)
     resumed = [msg for kind, _, msg in w.notes.sent if kind == Kind.RESUMED]
     assert resumed and not any("again" in m for m in resumed)
+
+
+# ---------------------------------------------------------------- startup task and updates
+class Schtasks:
+    def __init__(self, task_exists):
+        self.exists, self.calls = task_exists, []
+
+    def __call__(self, args, **kw):
+        self.calls.append(args[1])
+        code = 0 if args[1] != "/Query" or self.exists else 1
+        return type("R", (), {"returncode": code, "stdout": "", "stderr": ""})()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Task Scheduler")
+def test_an_update_renews_the_startup_task_but_never_switches_it_on():
+    on, off = Schtasks(True), Schtasks(False)
+    assert windows_task.refresh(on)[0] and on.calls == ["/Query", "/Create"]
+    assert windows_task.refresh(off)[0] and off.calls == ["/Query"]
+
+
+def test_setups_choice_shows_in_settings(tmp_path, monkeypatch):
+    from app.main import main
+    monkeypatch.setattr(windows_task, "apply_setting", lambda enabled: (True, "ok"))
+    root = tmp_path / "pv"
+
+    def setting():
+        c = bootstrap(AppPaths(root), console_logging=False)
+        try:
+            return c.settings.start_with_windows
+        finally:
+            c.close()
+
+    assert main(["--data-dir", str(root), "--unregister-startup"]) == 0 and setting() is False
+    assert main(["--data-dir", str(root), "--register-startup"]) == 0 and setting() is True
+
+
+def test_updates_from_the_app_do_not_run_the_first_install_steps():
+    from pathlib import Path
+    iss = Path(__file__).parents[1].joinpath("installer", "PhotoVault.iss").read_text(encoding="utf-8")
+    lines = [l for l in iss.splitlines() if "register-startup" in l and "Check:" in l]
+    assert len(lines) == 2 and all("Check: not IsRelaunch" in l for l in lines)
+    assert any("--refresh-startup" in l and l.endswith("Check: IsRelaunch") for l in iss.splitlines())
+
+
+def test_a_stopped_worker_is_not_alive(wctx, fake_cloud):
+    """Setup or a reopened window comes seconds after it stopped: a new one must start."""
+    w = make_worker(wctx, fake_cloud)
+    w._publish()
+    client = WorkerClient(wctx.db)
+    assert client.is_alive()
+    w._publish(status="stopped")
+    assert not client.is_alive()
+
+
+def test_an_old_shutdown_request_does_not_stop_the_next_worker(wctx, fake_cloud):
+    client = WorkerClient(wctx.db)
+    client.send("shutdown")
+    wctx.db.execute("UPDATE worker_commands SET created_at='2020-01-01T00:00:00+00:00'")
+    w = make_worker(wctx, fake_cloud)
+    w.schedulers and setattr(w.scheduler, "paused", True)
+    t = threading.Thread(target=w.run_forever, kwargs={"poll_s": 0.05})
+    t.start()
+    time.sleep(1.0)
+    assert t.is_alive()
+    w.request_shutdown()
+    t.join(10)
+    assert not t.is_alive()
+
+
+def test_a_needed_full_scan_survives_a_restart(wctx, fake_cloud):
+    w = make_worker(wctx, fake_cloud)
+    tick_until_idle(w)
+    w.scheduler.full_needed = True
+    w._publish()
+    assert make_worker(wctx, fake_cloud).scheduler.next_mode() == SyncMode.FULL

@@ -116,6 +116,18 @@ def unregister(runner=subprocess.run) -> tuple[bool, str]:
     return r.returncode == 0, (r.stdout or r.stderr).strip()
 
 
+def exists(runner=subprocess.run) -> bool:
+    return _schtasks("/Query", "/TN", TASK_NAME, runner=runner).returncode == 0
+
+
+def refresh(runner=subprocess.run) -> tuple[bool, str]:
+    """After an update: write the task again as this version wants it, but never switch
+    "Start with Windows" on for someone who switched it off."""
+    if sys.platform != "win32" or not exists(runner):
+        return True, "Start with Windows is off"
+    return register(runner)
+
+
 def apply_setting(enabled: bool, runner=subprocess.run) -> tuple[bool, str]:
     if sys.platform != "win32":
         return False, "Start with Windows is only available on Windows"

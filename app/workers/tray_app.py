@@ -63,6 +63,10 @@ def tray_status(state: dict) -> str:
         return "Needs attention: " + ", ".join(need)
     if state.get("paused"):
         return "Paused"
+    if any(a.get("status") == "waiting_network" for a in accounts):
+        return "Waiting for the internet"
+    if accounts and "next_run_at" in state and state["next_run_at"] is None:
+        return "Automatic backups are off"
     if accounts:
         return "Up to date"
     return "Backing up iCloud Photos"
@@ -106,6 +110,7 @@ def run_tray(ctx) -> int:
         state = client.state()
         tray.setToolTip(tray_tooltip(state))
         status_action.setText(tray_status(state))
+        pause_action.setText("Resume backups" if state.get("paused") else "Pause backups")
 
     tip_timer.timeout.connect(show_status)
     tip_timer.start()

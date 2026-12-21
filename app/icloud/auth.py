@@ -18,6 +18,7 @@ import logging
 import re
 import shutil
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -120,6 +121,7 @@ class AuthService:
         self._settings = None
         self.session_lock = FileLock(session_dir / ".session.lock")
         self._check_running = threading.Lock()
+        self._cancelled = threading.Event()      # also before icloudpd has started
 
     # ------------------------------------------------------------- state
     def _set(self, state: AuthState, message: str = "", **extra) -> None:
@@ -158,6 +160,7 @@ class AuthService:
         self._apple_id = normalize_apple_id(apple_id)
         if self.status.state not in TRANSITIONS or AuthState.SIGNING_IN not in TRANSITIONS[self.status.state]:
             self._force(AuthState.SIGNED_OUT)
+        self._cancelled.clear()
         self._set(AuthState.SIGNING_IN, "Contacting Apple...")
         # Settings are read here, on the caller's thread (database connections are per thread).
         self._settings = self.settings_provider()
@@ -183,6 +186,7 @@ class AuthService:
         self._answer(letter)
 
     def cancel(self) -> None:
+        self._cancelled.set()
         if self._proc:
             self._proc.stop()
 
@@ -201,23 +205,42 @@ class AuthService:
 
     def _run_sign_in(self, password: str | None, remember: bool) -> None:
         stored_now = False
+        previous: str | None = None
+        secret = apple_id_secret_name(self._apple_id)
         try:
-            if not self.session_lock.acquire(timeout=120):
-                self._set(AuthState.FAILED, "A backup is using the iCloud session. Try again shortly.")
-                return
+            deadline = time.monotonic() + 120
+            while not self.session_lock.acquire(timeout=0.5):
+                if self._cancelled.is_set():
+                    self._set(AuthState.SIGNED_OUT, "Sign-in cancelled.")
+                    return
+                if time.monotonic() > deadline:
+                    self._set(AuthState.FAILED,
+                              "A backup is using the iCloud session. Try again shortly.")
+                    return
             try:
                 engine = self.engine()
             except IcloudpdNotFound as exc:
                 self._set(AuthState.FAILED, str(exc))
+                return
+            if self._cancelled.is_set():
+                self._set(AuthState.SIGNED_OUT, "Sign-in cancelled.")
                 return
             if password:
                 if self.password_store is None:
                     self._set(AuthState.FAILED, "Windows Credential Manager is not available, so "
                                                 "the password cannot be handed to iCloud safely.")
                     return
-                self.password_store.set_secret(apple_id_secret_name(self._apple_id), password)
+                previous = self.password_store.get_secret(secret)
+                self.password_store.set_secret(secret, password)
                 stored_now = True
             outcome = self._run_auth_process(engine, interactive=True)
+            if stored_now and Ev.AUTH_FAILED in outcome["events"]:
+                # Apple refused it: keep the password that was saved before, if any
+                stored_now = False
+                if previous is not None:
+                    self.password_store.set_secret(secret, previous)
+                else:
+                    self.password_store.delete_secret(secret)
             self._finish(outcome)
         except Exception as exc:  # never leave the GUI waiting
             log.exception("Sign-in failed unexpectedly")
@@ -225,13 +248,15 @@ class AuthService:
         finally:
             self._proc = None
             if stored_now and not remember and self.password_store:
-                self.password_store.delete_secret(apple_id_secret_name(self._apple_id))
+                self.password_store.delete_secret(secret)
             self.session_lock.release()
 
     def _set_safely(self, state: AuthState, message: str, **extra) -> None:
         try:
             self._set(state, message, **extra)
         except InvalidTransition:
+            if self._apple_id:       # e.g. a good check after "expired": backups wait for this
+                self.on_db_status(self._apple_id, DB_STATUS[state])
             self._force(state, message, **extra)
 
     # ------------------------------------------------------------- shared runner
@@ -276,6 +301,8 @@ class AuthService:
         proc = IcloudpdProcess(engine.command, args, on_event=on_event, on_prompt=on_prompt)
         self._proc = proc
         proc.start()
+        if interactive and self._cancelled.is_set():
+            proc.stop()
         try:
             outcome["code"] = proc.wait(timeout=15 * 60)
         except Exception:
@@ -344,8 +371,12 @@ class AuthService:
             self._report_current("The iCloud session could not be checked. Details are in the log.")
 
     def _report_current(self, message: str) -> None:
-        """Say something without changing the sign-in state (a state may repeat itself)."""
-        self._set_safely(self.status.state, message)
+        """Say something without changing the sign-in state, here or in the database: the
+        record may say more than this window knows (e.g. that the session has expired)."""
+        with self._lock:
+            self.status = AuthStatus(self.status.state, message, self.status.sms_options)
+            snapshot = AuthStatus(**vars(self.status))
+        self.on_change(snapshot)
 
     # ------------------------------------------------------------- sign out
     def sign_out(self, apple_id: str, *, forget_password: bool = True,

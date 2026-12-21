@@ -52,6 +52,7 @@ iPhotoVault is green while the background backup runs (point at it for details).
 - Each file is checked and its SHA-256 recorded before it counts as backed up.
 - While a backup runs, new photos and videos appear under My Backup (Photos, Videos and Albums)
   a few seconds after they are downloaded - no need to switch pages.
+- If a backup is cut short, the next one walks the whole library again, so nothing is left out.
 - Nothing is ever deleted from iCloud, and nothing on your disk is overwritten.
 
 ## Folder layout

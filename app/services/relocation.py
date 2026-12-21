@@ -23,6 +23,7 @@ from typing import Callable
 from app.security.path_safety import is_within
 from app.storage.atomic import atomic_write
 from app.storage.disk import GB, check_destination
+from app.storage.hashing import sha256_file
 from app.storage.layout import LibraryLayout
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,13 @@ def _copy_verified(src: Path, dst: Path, expected_sha: str | None, cancel: threa
     return size
 
 
+def _same_size(new: Path, row) -> bool:
+    try:
+        return (new / row["local_path"].replace("\\", "/")).stat().st_size == row["file_size"]
+    except OSError:
+        return False
+
+
 def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event | None = None,
              progress: Callable[[int, int, str], None] | None = None) -> RelocationResult:
     cancel = cancel or threading.Event()
@@ -68,21 +76,27 @@ def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event
     if old and (is_within(old, new) or is_within(new, old)):
         raise RelocationError("The new folder cannot be inside the current backup folder (or contain it).")
     from app.services.account_service import AccountService
+    account_id = getattr(ctx, "account_id", None)
+    if account_id is None and s.apple_id:            # not scoped to one account
+        row = ctx.accounts.get_by_identifier(s.apple_id.strip().lower())
+        account_id = row["id"] if row else None
     # Two accounts' folders may never be the same or inside each other.
     clash = AccountService(ctx.accounts, None, ctx.paths).check_new_folder(
-        str(new), exclude_account=getattr(ctx, "account_id", None))
+        str(new), exclude_account=account_id)
     if clash:
         raise RelocationError(clash)
     status = check_destination(str(new), create=True, warn_min_bytes=0, warn_percent=0)
     if not status.usable:
         raise RelocationError(status.message)
 
-    if copy_existing and old and old.exists():
-        account_id = getattr(ctx, "account_id", None)
+    if copy_existing and old and not old.exists():
+        raise RelocationError("The current backup folder is not available, so nothing can be copied. "
+                              "Connect its drive and try again.")
+    if copy_existing and old:
         mine, params = (" AND account_id=?", (account_id,)) if account_id else ("", ())
         rows = ctx.db.query_all("SELECT local_path, sha256, file_size FROM media "
                                 "WHERE download_status='completed'" + mine, params)
-        needed = sum(r["file_size"] or 0 for r in rows)
+        needed = sum(r["file_size"] or 0 for r in rows if not _same_size(new, r))
         if status.free_bytes - GB < needed:
             raise RelocationError("There is not enough free space on the new drive.")
         old_layout = LibraryLayout.from_settings(old, s)
@@ -96,10 +110,13 @@ def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event
             src, dst = old / rel, new / rel
             if progress:
                 progress(i, total, rel)
-            if dst.exists() and dst.stat().st_size == r["file_size"]:
-                res.skipped += 1
-                continue
             try:
+                if _same_size(new, r):      # from an earlier, interrupted copy
+                    if r["sha256"] and sha256_file(dst, should_cancel=cancel.is_set) != r["sha256"]:
+                        raise RelocationError("a different file with this name is already in the "
+                                              "new folder")
+                    res.skipped += 1
+                    continue
                 res.bytes_copied += _copy_verified(src, dst, r["sha256"], cancel)
                 res.copied += 1
             except InterruptedError:

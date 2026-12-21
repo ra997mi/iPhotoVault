@@ -307,7 +307,7 @@ def test_guard_keeps_links_out_of_debug_logs():
     import logging
     from app.icloud.viewer import install_read_only_guard
     install_read_only_guard()
-    for name in ("app.vendor", "urllib3"):
+    for name in ("app.vendor", "urllib3", "pyicloud_ipd.http.session"):
         assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
 
 

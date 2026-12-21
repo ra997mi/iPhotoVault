@@ -51,7 +51,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\PhotoVault.exe"; Tasks: deskt
 [Run]
 ; create the data folder and database (%LOCALAPPDATA%\PhotoVault)
 Filename: "{app}\photovault-cli.exe"; Parameters: "--init"; Flags: runhidden waituntilterminated
-Filename: "{app}\photovault-cli.exe"; Parameters: "--register-startup"; Flags: runhidden waituntilterminated; Tasks: startup
+Filename: "{app}\photovault-cli.exe"; Parameters: "--register-startup"; Flags: runhidden waituntilterminated; Tasks: startup; Check: not IsRelaunch
+Filename: "{app}\photovault-cli.exe"; Parameters: "--unregister-startup"; Flags: runhidden waituntilterminated; Tasks: not startup; Check: not IsRelaunch
+; an update from inside the app keeps what Settings says: it only renews an existing task
+Filename: "{app}\photovault-cli.exe"; Parameters: "--refresh-startup"; Flags: runhidden waituntilterminated; Check: IsRelaunch
 Filename: "{app}\PhotoVault.exe"; Description: "Open iPhotoVault"; Flags: nowait postinstall skipifsilent
 ; after an update started by the app (Setup /VERYSILENT ... /RELAUNCH=1): reopen it
 Filename: "{app}\PhotoVault.exe"; Parameters: "--gui"; Flags: nowait; Check: IsRelaunch
