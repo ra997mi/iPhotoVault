@@ -115,6 +115,7 @@ class WorkerService:
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
         self._result: SyncResult | None = None
+        self._unclosed: set[int] = set()        # accounts whose last run crashed: close its record
         self._running_mode: SyncMode | None = None
         self._running_account: int | None = None
         self._restart_after = False
@@ -256,6 +257,7 @@ class WorkerService:
         self._handle_commands()
         self._apply_settings()
         self._collect_finished()
+        self._close_crashed_runs()
         self._check_auth_recovered()
         self._update_step()
         if not self.busy and not self.shutdown_requested.is_set():
@@ -496,6 +498,7 @@ class WorkerService:
             except Exception as exc:
                 log.exception("Backup crashed")
                 self._result = SyncResult(Outcome.FAILED, f"{MESSAGES[Outcome.FAILED]} ({exc})", mode)
+                self._unclosed.add(account_id)
             finally:
                 tctx.close()
 
@@ -546,6 +549,17 @@ class WorkerService:
                 self._queue.appendleft((account_id, res.mode))
         if self._paused:
             self._status = "paused"
+
+    def _close_crashed_runs(self) -> None:
+        """A run that could not write its own end would stay "running". Tried every tick until
+        it works: the database may still be busy."""
+        if self.busy:
+            return
+        for account_id in list(self._unclosed):
+            SyncRepository(self.ctx.db, account_id).abandon_running()
+            self._unclosed.discard(account_id)
+            if account_id in self._accounts:
+                self._update_health(account_id)
 
     def _notify(self, account_id: int | None, kind: Kind, title: str, text: str) -> None:
         """With several accounts, every notification names the account it is about."""

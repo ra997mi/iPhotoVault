@@ -435,11 +435,12 @@ class SyncRepository:
                 c.execute("UPDATE sync_jobs SET status=? WHERE id=?", (status, job_id))
 
     def abandon_running(self) -> int:
-        """Crash recovery: jobs still 'running' from a previous process are marked failed."""
+        """Crash recovery: jobs still 'running' although nothing runs are marked failed."""
+        scope, p = self._scope()
         with self.db.transaction() as c:
             cur = c.execute("UPDATE sync_jobs SET status='failed', completed_at=?, "
                             "error_message='Interrupted (application closed or crashed)' "
-                            "WHERE status IN ('running','paused')", (utc_now(),))
+                            f"WHERE status IN ('running','paused'){scope}", (utc_now(), *p))
             return cur.rowcount
 
     def record_history(self, *, job_id: int | None, started_at: str, completed_at: str | None,
