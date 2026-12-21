@@ -116,11 +116,18 @@ class LibraryLayout:
             dirs += [d for d in (base / "Videos", base / "LivePhotos") if d not in dirs]
         return dirs
 
+    def is_backup(self) -> bool:
+        """True when an iPhotoVault backup was started here. Every backup folder has a Database
+        folder, so another disk with the same drive letter is not mistaken for it."""
+        return self.database_snapshot_dir.is_dir()
+
+    def mark_as_backup(self) -> None:
+        self.database_snapshot_dir.mkdir(parents=True, exist_ok=True)
+
     def ensure(self) -> None:
         for d in self._own_dirs():   # Hidden\ is created by icloudpd when there is something to put there
             d.mkdir(parents=True, exist_ok=True)
-        # Also marks the folder as an iPhotoVault backup (see AccountService.check_new_folder).
-        self.database_snapshot_dir.mkdir(parents=True, exist_ok=True)
+        self.mark_as_backup()   # also for AccountService.check_new_folder
 
     @staticmethod
     def forget_resolved_root() -> None:

@@ -180,8 +180,8 @@ class LibraryIndexer:
         for exc in folder_errors:
             log.warning("Cannot list a backup folder: %s", exc)
             res.unreadable.append(str(exc.filename or "a folder"))
-        # Drive present and every folder listed: absent files are really missing.
-        if not folder_errors and self.layout.root.exists():
+        # The backup folder is there and every folder listed: absent files are really missing.
+        if not folder_errors and self.layout.is_backup():
             with self.media.db.transaction():
                 for key, row in known.items():
                     if key not in seen:

@@ -66,6 +66,12 @@ def _same_size(new: Path, row) -> bool:
         return False
 
 
+def use_folder(ctx, new: str | Path) -> None:
+    """Make `new` the backup folder. The caller has checked that it may be used."""
+    LibraryLayout(Path(new)).mark_as_backup()
+    ctx.settings_service.update(backup_folder=str(new))
+
+
 def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event | None = None,
              progress: Callable[[int, int, str], None] | None = None) -> RelocationResult:
     cancel = cancel or threading.Event()
@@ -73,7 +79,11 @@ def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event
     old = Path(s.backup_folder) if s.backup_folder else None
     new = Path(new_root)
     res = RelocationResult()
-    if old and (is_within(old, new) or is_within(new, old)):
+    same = old is not None and old.resolve() == new.resolve()   # start again in an emptied folder
+    if same and copy_existing:
+        raise RelocationError("This is the current backup folder, so there is nothing to copy. "
+                              "Turn off copying to use it again.")
+    if old and not same and (is_within(old, new) or is_within(new, old)):
         raise RelocationError("The new folder cannot be inside the current backup folder (or contain it).")
     from app.services.account_service import AccountService
     account_id = getattr(ctx, "account_id", None)
@@ -137,7 +147,7 @@ def relocate(ctx, new_root: str, *, copy_existing: bool, cancel: threading.Event
             log.error("Relocation incomplete: %d file(s) failed", len(res.failures))
             return res   # do not switch: the old folder stays the active backup
 
-    ctx.settings_service.update(backup_folder=str(new))
+    use_folder(ctx, new)
     res.switched = True
     log.info("Backup folder changed (copied %d files, %d already present)", res.copied, res.skipped)
     return res

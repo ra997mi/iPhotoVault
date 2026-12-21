@@ -46,6 +46,9 @@ log = logging.getLogger(__name__)
 # Built-in iCloud views that are not user albums (album listing skips them).
 SMART_ALBUMS = {"All Photos", "Recently Deleted", "Hidden", "Recents", "Library"}
 MIN_FREE_BYTES = 1 * GB
+WRONG_FOLDER_MESSAGE = (
+    "This is not your backup folder: there is no iPhotoVault backup in it. Connect the right "
+    "drive. If you emptied the folder yourself, choose it again on the Storage page.")
 REFUSED_RETRY_S = 3 * 3600           # after Apple's HTTP 503; every try counts against us
 REFUSED_MESSAGE = ("Apple is refusing sign-ins from iPhotoVault for now, usually after many in a "
                    "short time. iPhotoVault will try again in about 3 hours.")
@@ -140,7 +143,7 @@ class SyncEngine:
             return SyncResult(Outcome.NOT_CONFIGURED, MESSAGES[Outcome.NOT_CONFIGURED], mode)
         # Only the first backup creates the folder. Later, a folder that is gone means the drive
         # is not there, even when another disk has its letter.
-        first = not self.ctx.media.counts_by_status().get("completed")
+        first = not self.ctx.media.counts_by_status()
         dest = check_destination(s.backup_folder, create=first,
                                  warn_percent=s.storage_warning_percent,
                                  warn_min_bytes=s.storage_warning_min_gb * GB)
@@ -150,13 +153,15 @@ class SyncEngine:
                               MESSAGES[Outcome.DESTINATION_UNAVAILABLE], mode)
         if dest.state == DestinationState.NOT_WRITABLE:
             return SyncResult(Outcome.PERMISSION_DENIED, MESSAGES[Outcome.PERMISSION_DENIED], mode)
+        layout = LibraryLayout.from_settings(s.backup_folder, s)
+        if not first and not layout.is_backup():
+            return SyncResult(Outcome.DESTINATION_UNAVAILABLE, WRONG_FOLDER_MESSAGE, mode)
         if mode != SyncMode.VERIFY and dest.free_bytes < MIN_FREE_BYTES:
             return SyncResult(Outcome.DISK_FULL, MESSAGES[Outcome.DISK_FULL], mode)
 
         apple_id = normalize_apple_id(s.apple_id) if s.apple_id else "local"
         account_id = self.ctx.account_id if self.ctx.account_id is not None \
             else self.ctx.accounts.upsert(apple_id)
-        layout = LibraryLayout.from_settings(s.backup_folder, s)
         layout.ensure()
 
         if mode == SyncMode.INCREMENTAL and (not self.ctx.sync.has_completed(
@@ -217,6 +222,8 @@ class SyncEngine:
                 result.needs_full_scan = bool(idx.quarantined or idx.missing)
                 if idx.cancelled:
                     result.outcome = Outcome.CANCELLED
+                elif not layout.is_backup():   # the drive went away, or another took its place
+                    result.outcome = Outcome.DESTINATION_UNAVAILABLE
 
             if (mode == SyncMode.ALBUMS or (mode in (SyncMode.FULL, SyncMode.RESCAN)
                                             and self.ctx.settings.sync_album_membership)) \
@@ -398,7 +405,7 @@ class SyncEngine:
         for d in layout.media_dirs():
             cleanup_stale_temp_files(d, temp_suffixes)
         stalled = flags.get("stalled", False)
-        self._classify(proc, code, flags, stalled, cancel, result, job_id)
+        self._classify(proc, code, flags, stalled, cancel, result, job_id, layout)
 
     def _watch(self, proc, flags, layout, result, cancel, s) -> None:
         proc.start()
@@ -430,9 +437,9 @@ class SyncEngine:
             proc.wait_exit(0.5)   # wakes as soon as icloudpd exits; cancel is seen within 0.5 s
         proc.wait(timeout=30)
 
-    def _classify(self, proc, code, flags, stalled, cancel, result, job_id) -> None:
+    def _classify(self, proc, code, flags, stalled, cancel, result, job_id, layout) -> None:
         s = self.ctx.settings
-        if not check_destination(s.backup_folder).usable:
+        if not check_destination(s.backup_folder).usable or not layout.is_backup():
             # e.g. the USB drive was unplugged during the backup
             result.outcome = Outcome.DESTINATION_UNAVAILABLE
             return

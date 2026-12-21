@@ -331,7 +331,10 @@ def main(argv: list[str] | None = None) -> int:
                 if problem:
                     print(f"Invalid setting - {problem}", file=sys.stderr)
                     return 2
-            target.settings_service.update(backup_folder=args.set_backup_folder)
+                from app.services.relocation import use_folder
+                use_folder(target, args.set_backup_folder)
+            else:
+                target.settings_service.update(backup_folder=args.set_backup_folder)
         if args.set_apple_id:
             ctx.settings_service.update(apple_id=args.set_apple_id.strip())
             accounts.register_account(args.set_apple_id)
