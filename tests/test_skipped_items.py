@@ -73,3 +73,14 @@ def test_an_item_that_is_delivered_later_is_forgotten(ctx, fake_cloud):
     fake_cloud.set(skip={})
     run(ctx, fake_cloud, SyncMode.FULL)
     assert ctx.sync.unavailable_items() == 0
+
+
+def test_events_and_errors_hold_no_secret(ctx, fake_cloud):
+    """The Activity page, the diagnostics and the copy of the database in the backup folder all
+    show these messages."""
+    library(fake_cloud)
+    fake_cloud.set(write_error="[Errno 22] token=SECRETVALUE99 for someone@example.com")
+    res = run(ctx, fake_cloud)
+    told = "\n".join([*(e["message"] for e in ctx.sync.events(100)), *res.errors, res.message])
+    assert "Errno 22" in told
+    assert "SECRETVALUE99" not in told and "someone@example.com" not in told

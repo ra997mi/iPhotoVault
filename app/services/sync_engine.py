@@ -36,6 +36,7 @@ from app.icloud import commands
 from app.icloud.locator import IcloudpdInfo, IcloudpdNotFound, locate
 from app.icloud.output_parser import LOG_LINE, Ev, Event, Prompt
 from app.security.credentials import normalize_apple_id
+from app.security.redaction import default_redactor
 from app.services.errors import MESSAGES, Outcome
 from app.services.health import plural
 from app.storage.atomic import cleanup_stale_temp_files
@@ -133,7 +134,7 @@ class SyncEngine:
             self.on_progress(SyncProgress(**asdict(self.progress)))
 
     def _event(self, job_id: int | None, level: str, message: str) -> None:
-        self.ctx.sync.add_event(job_id, level, message)
+        self.ctx.sync.add_event(job_id, level, default_redactor.redact(message))
 
     def _flush_events(self) -> None:
         """Write the events queued by the output-reader thread (call on run()'s thread)."""
@@ -329,7 +330,7 @@ class SyncEngine:
                 result.files_failed += 1
                 self.progress.failed = result.files_failed
             flags["cause"] = not gave_up
-            result.errors.append(ev.message)
+            result.errors.append(default_redactor.redact(ev.message))
             self._queued_events.append((job_id, "error", ev.message))
 
         def on_event(ev: Event) -> None:
@@ -384,7 +385,7 @@ class SyncEngine:
                 flags["all_done"] = True
             elif k in (Ev.DISK_FULL, Ev.PERMISSION_DENIED):
                 flags["fatal"] = Outcome.DISK_FULL if k == Ev.DISK_FULL else Outcome.PERMISSION_DENIED
-                result.errors.append(ev.message)
+                result.errors.append(default_redactor.redact(ev.message))
                 proc.stop()   # every following file would fail the same way
 
         def on_prompt(prompt: Prompt, text: str) -> None:
