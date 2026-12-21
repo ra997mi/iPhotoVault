@@ -16,6 +16,10 @@ AUTH_STATUSES = {"signed_out", "authenticating", "needs_mfa", "authenticated", "
 _HIDDEN_SQL = "lower(substr(replace(m.local_path, '/', '\\'), 1, 7)) = 'hidden\\'"
 
 
+# Starts the event of an item that iCloud lists but cannot deliver (see unavailable_items).
+UNAVAILABLE_PREFIX = "Not available in iCloud: "
+
+
 class IntegrityMismatch(DatabaseError):
     """Downloaded file does not match what iCloud reported, or conflicts with a verified copy."""
 
@@ -475,6 +479,17 @@ class SyncRepository:
             "OR (j.status IN ('failed','cancelled') AND h.files_downloaded > 0) "
             "OR (j.status='failed' AND h.id IS NULL)) LIMIT 1", (*p, *p))
         return row is not None
+
+    def unavailable_items(self) -> int:
+        """Items iCloud lists but could not deliver, since (and in) the last complete scan."""
+        scope, p = self._scope()
+        row = self.db.query_one(
+            "SELECT COUNT(DISTINCT message) FROM sync_events WHERE message LIKE ? AND job_id IN "
+            f"(SELECT id FROM sync_jobs WHERE 1=1{scope}) AND job_id >= "
+            "(SELECT COALESCE(MAX(id), 0) FROM sync_jobs WHERE status='completed' "
+            f"AND job_type IN ('full_scan','rescan','retry_failed'){scope})",
+            (UNAVAILABLE_PREFIX + "%", *p, *p))
+        return int(row[0])
 
     def last_successful(self):
         """The last run that looked in iCloud: checking the local library or reading albums

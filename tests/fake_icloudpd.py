@@ -9,6 +9,7 @@ Behaviour is driven by a JSON state file named in FAKE_ICLOUDPD_STATE:
               "size": 2048, "albums": ["Holiday"], "live": false,
               "hidden": false}],         # hidden: only listed by --album Hidden
   "fail_names": ["IMG_0003.HEIC"], # these downloads fail with a connection error
+  "skip": {"IMG_0004.HEIC": "no_original"},  # not saved, with the message in SKIP_LINES
   "delay": 0.0,                    # seconds per downloaded file
   "listing_incomplete": false,
   "log": "path",                   # every argv is appended here, one JSON list per line
@@ -25,6 +26,18 @@ from datetime import datetime
 
 HEADERS = {".heic": b"\x00\x00\x00\x18ftypheic", ".jpg": b"\xff\xd8\xff\xe0", ".mov": b"\x00\x00\x00\x14ftypqt  ",
            ".mp4": b"\x00\x00\x00\x18ftypmp42", ".png": b"\x89PNG\r\n\x1a\n", ".dng": b"II*\x00"}
+
+
+# What icloudpd prints for an item it does not save, although the run ends normally.
+# (level, text); level None: printed without the log prefix.
+SKIP_LINES = {
+    "no_original": ("ERROR", "original size does not exist for {name}. Skipping..."),
+    "bad_record": (None, "KeyError: 'resOriginalRes' attribute was not found in the photo fields."),
+    "no_master": ("WARNING", "Skipping asset A1B2: its master record C3D4 was not returned"),
+    "no_folder": ("ERROR", "Could not create folder {folder}"),
+    "io_error": ("ERROR", "IOError while writing file to {path}: [Errno 2] No such file or directory. "
+                          "Skipping this file..."),
+}
 
 
 def log(level, msg):
@@ -142,8 +155,21 @@ def main(argv):
             if only_print:
                 print(path, flush=True)
                 continue
+            skip = state.get("skip", {}).get(name)
+            if skip:
+                level, text = SKIP_LINES[skip]
+                text = text.format(name=name, path=path, folder=os.path.dirname(path))
+                if level:
+                    log(level, text)
+                else:
+                    print(text, flush=True)
+                if skip == "io_error":
+                    log("ERROR", f"Could not download {name}. Please try again later.")
+                continue
             if name in state.get("fail_names", []):
+                # the cause, then always this second line (icloudpd's MAX_RETRIES is 0)
                 log("ERROR", f"Could not connect to iCloud to download {path}: ConnectionError")
+                log("ERROR", f"Could not download {name}. Please try again later.")
                 continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = path + suffix

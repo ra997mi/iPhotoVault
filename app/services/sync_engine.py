@@ -27,7 +27,7 @@ from typing import Callable
 
 from app.config import ACCOUNT_FIELDS
 from app.database.connection import Database, utc_now
-from app.database.repositories import AccountRepository, SettingsRepository
+from app.database.repositories import UNAVAILABLE_PREFIX, AccountRepository, SettingsRepository
 from app.downloader.indexer import IndexResult, LibraryIndexer
 from app.downloader.live_recorder import LiveRecorder
 from app.downloader.process import IcloudpdProcess
@@ -85,6 +85,7 @@ class SyncResult:
     files_found: int = 0
     files_downloaded: int = 0
     files_failed: int = 0
+    files_unavailable: int = 0       # iCloud lists them but cannot deliver them: no use retrying
     bytes_downloaded: int = 0
     new_media: int = 0
     errors: list[str] = field(default_factory=list)
@@ -238,6 +239,10 @@ class SyncEngine:
             result.outcome = Outcome.CANCELLED
         if result.outcome == Outcome.SUCCESS and result.files_failed:
             result.outcome = Outcome.PARTIAL
+        if result.outcome == Outcome.SUCCESS and result.files_unavailable:
+            n = result.files_unavailable
+            result.message = (f"Backup finished. iCloud could not deliver {n} item{'s' if n > 1 else ''}, "
+                              "which could not be saved. See Activity for details.")
         result.message = result.message or MESSAGES[result.outcome]
 
         job_status = {Outcome.SUCCESS: "completed", Outcome.PARTIAL: "completed",
@@ -295,18 +300,32 @@ class SyncEngine:
         args = commands.download_args(apple_id, self.ctx.session_dir, layout, s,
                                       incremental=mode == SyncMode.INCREMENTAL, album=album)
         flags = {"all_done": False, "auth": None, "net": False, "unavailable": False,
-                 "incomplete": False, "last_output": time.monotonic(),
+                 "incomplete": False, "planned": False, "cause": False,
+                 "last_output": time.monotonic(),
                  "last_dir": layout.photos_dir}
         expected_before = self.progress.expected if album else 0   # passes add up
         self.progress.phase = "downloading"
         self._emit(force=True)
 
+        def on_failure(ev: Event) -> None:
+            """icloudpd prints why a file failed and then that it gave up: one failed file."""
+            gave_up = ev.kind == Ev.DOWNLOAD_GAVE_UP
+            if not flags["cause"]:
+                result.files_failed += 1
+                self.progress.failed = result.files_failed
+            flags["cause"] = not gave_up
+            result.errors.append(ev.message)
+            self._queued_events.append((job_id, "error", ev.message))
+
         def on_event(ev: Event) -> None:
             flags["last_output"] = time.monotonic()
             k = ev.kind
-            if k == Ev.DOWNLOAD_PLAN and ev.data.get("count", "").isdigit():
-                self.progress.expected = expected_before + int(ev.data["count"])
+            if k == Ev.DOWNLOAD_PLAN:
+                flags["planned"] = True
+                if ev.data.get("count", "").isdigit():
+                    self.progress.expected = expected_before + int(ev.data["count"])
             elif k == Ev.DOWNLOADED:
+                flags["cause"] = False
                 result.files_downloaded += 1
                 self.progress.downloaded = result.files_downloaded
                 path = ev.data.get("path", "")
@@ -322,13 +341,17 @@ class SyncEngine:
                     except OSError:
                         pass
                 # no _emit() here: _watch() reports progress from run()'s thread
-            elif k in (Ev.DOWNLOAD_ERROR, Ev.CONNECTION_ERROR):
-                result.files_failed += 1
-                self.progress.failed = result.files_failed
-                result.errors.append(ev.message)
-                self._queued_events.append((job_id, "error", ev.message))
+            elif k in (Ev.DOWNLOAD_ERROR, Ev.DOWNLOAD_GAVE_UP, Ev.CONNECTION_ERROR):
+                on_failure(ev)
                 if k == Ev.CONNECTION_ERROR:
                     flags["net"] = True
+            elif k == Ev.UNKNOWN_ERROR and flags["planned"]:
+                # Before the list of photos these are Apple's answers, some of which icloudpd
+                # recovers from. After it, better one "failed" too many than a photo unnoticed.
+                on_failure(ev)
+            elif k == Ev.ITEM_UNAVAILABLE:
+                result.files_unavailable += 1
+                self._queued_events.append((job_id, "error", UNAVAILABLE_PREFIX + ev.message))
             elif k in (Ev.AUTH_2FA_REQUIRED, Ev.AUTH_2SA_REQUIRED, Ev.AUTH_NO_SESSION):
                 flags["auth"] = Outcome.AUTH_REQUIRED
                 proc.stop()   # never sit at a code prompt in the background

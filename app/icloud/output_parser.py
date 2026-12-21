@@ -30,7 +30,10 @@ class Ev(str, enum.Enum):
     KEYRING_ERROR = "keyring_error"
     DOWNLOAD_PLAN = "download_plan"      # "Downloading 1234 original photos and videos to ..."
     DOWNLOADED = "downloaded"
-    DOWNLOAD_ERROR = "download_error"
+    DOWNLOAD_ERROR = "download_error"    # why a file failed; DOWNLOAD_GAVE_UP follows
+    DOWNLOAD_GAVE_UP = "download_gave_up"    # the file was not saved
+    ITEM_UNAVAILABLE = "item_unavailable"    # iCloud lists the item but cannot deliver it
+    UNKNOWN_ERROR = "unknown_error"      # an ERROR line nobody has seen before
     CONNECTION_ERROR = "connection_error"
     SESSION_ERROR = "session_error"
     SERVICE_UNAVAILABLE = "service_unavailable"
@@ -63,6 +66,11 @@ class Event:
 
 
 _RULES: list[tuple[Ev, re.Pattern[str]]] = [
+    (Ev.ITEM_UNAVAILABLE, re.compile(r"size does not exist for .*Skipping|"
+                                     r"^KeyError: .* attribute was not found in the photo fields|"
+                                     r"^Skipping asset .* its master record .* was not returned")),
+    # Only the date is odd: the photo itself is saved.
+    (Ev.LOG, re.compile(r"^Could not convert photo created date|^Photo created date was not valid")),
     (Ev.DISK_FULL, re.compile(r"No space left on device|not enough space on the disk|Errno 28|WinError 112")),
     (Ev.PERMISSION_DENIED, re.compile(r"Permission denied|Access is denied|WinError 5\b|Errno 13")),
     (Ev.AUTH_2FA_REQUIRED, re.compile(r"Two-factor authentication is required")),
@@ -95,8 +103,12 @@ _RULES: list[tuple[Ev, re.Pattern[str]]] = [
     (Ev.ALL_DONE, re.compile(r"All (photos and videos|photos|videos|photo or video)"
                              r"( that iCloud listed)? have been downloaded")),
     (Ev.INDEXING, re.compile(r"iCloud is still indexing|still indexing")),
+    (Ev.DOWNLOAD_GAVE_UP, re.compile(r"^Could not download .* Please try again later|"
+                                     r"^Could not create folder ")),
     (Ev.DOWNLOAD_ERROR, re.compile(r"^Could not (download|process) |Unable to download|"
-                                   r"Error downloading")),
+                                   r"Error downloading|^Could not find URL to download |"
+                                   r"^IOError while writing file|^Got .* will be retried on the next run|"
+                                   r" bytes, but iCloud says it has ")),
 ]
 
 _PROMPTS: list[tuple[Prompt, re.Pattern[str]]] = [
@@ -127,8 +139,7 @@ def parse_line(line: str) -> Event:
         if raw and (raw[1:3] == ":\\" or raw.startswith(("/", "\\\\"))):
             return Event(Ev.PRINTED_PATH, raw, level, {"path": raw})
     if level in ("ERROR", "CRITICAL") and m:
-        return Event(Ev.DOWNLOAD_ERROR if "download" in message.lower() else Ev.LOG,
-                     message, level)
+        return Event(Ev.UNKNOWN_ERROR, message, level)
     return Event(Ev.LOG, message, level)
 
 
