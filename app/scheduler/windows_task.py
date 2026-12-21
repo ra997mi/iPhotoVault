@@ -23,7 +23,8 @@ TASK_NAME = "PhotoVault\\Background Backup"
 def worker_command() -> tuple[str, str]:
     """(program, arguments) that start the background worker."""
     if getattr(sys, "frozen", False):
-        return sys.executable, "--worker"
+        from app.workers.launcher import windowed_executable
+        return windowed_executable(), "--worker"
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
     return exe, "-m app.main --worker"

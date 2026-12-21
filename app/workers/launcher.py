@@ -4,15 +4,28 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 DETACHED = (getattr(subprocess, "DETACHED_PROCESS", 0)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
+WINDOWED_EXE = "PhotoVault.exe"     # installer/photovault.spec: console=False
+
+
+def windowed_executable() -> str:
+    """The installed program that opens no console window.
+    photovault-cli.exe is a console program: a worker or window started from it would bring
+    an empty console window (the installer runs it to register the startup task), so both
+    always start from PhotoVault.exe beside it."""
+    exe = Path(sys.executable)
+    gui = exe.with_name(WINDOWED_EXE)
+    return str(gui) if gui.is_file() else str(exe)
+
 
 def _base() -> list[str]:
     if getattr(sys, "frozen", False):
-        return [sys.executable]
+        return [windowed_executable()]
     return [sys.executable, "-m", "app.main"]
 
 

@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -471,6 +472,22 @@ def test_task_registration_commands(monkeypatch):
     assert "/XML" in calls[-1]
     assert windows_task.unregister(runner)[0]
     assert calls[-1][1] == "/Delete"
+
+
+@pytest.mark.parametrize("ran_as", ["photovault-cli.exe", "PhotoVault.exe"])
+def test_installed_worker_always_starts_from_the_windowed_exe(tmp_path, monkeypatch, ran_as):
+    """The installer registers the task with photovault-cli.exe (a console program): the
+    task and every spawned worker or window must still use PhotoVault.exe, or Windows opens
+    an empty console window at every sign-in."""
+    from app.workers import launcher
+    for name in ("PhotoVault.exe", "photovault-cli.exe"):
+        (tmp_path / name).write_bytes(b"MZ")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / ran_as))
+    gui = str(tmp_path / "PhotoVault.exe")
+    assert windows_task.worker_command() == (gui, "--worker")
+    assert launcher.worker_argv() == [gui, "--worker"]
+    assert launcher.gui_argv() == [gui, "--gui"]
 
 
 def test_never_signed_in_account_waits_for_sign_in(wctx, fake_cloud, tmp_path):
