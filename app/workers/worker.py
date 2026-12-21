@@ -308,53 +308,66 @@ class WorkerService:
 
     # ------------------------------------------------------------- commands
     def _handle_commands(self) -> None:
+        # All waiting commands are taken at once, so one that fails must not end the loop.
         for cid, cmd, payload in self.channel.take_commands():
             log.info("Command received: %s", cmd)
-            result = "ok"
-            if cmd == "sync_now":   # runs once even while paused; does not un-pause
-                result = self._request(payload, None)
-            elif cmd in MANUAL_MODES:
-                result = self._request(payload, MANUAL_MODES[cmd], retry=cmd == "retry_failed")
-            elif cmd == "pause":
-                self._set_paused(True)
-                self._restart_after = False
-                self._asked.update(self._queue)     # go on after "resume"
-                self._queue.clear()
+            try:
+                result = self._handle(cmd, payload)
+            except Exception:
+                log.exception("Command %s failed", cmd)
+                result = "failed"
+            try:
+                self.channel.complete(cid, result)      # only a note for the window
+            except Exception:
+                log.exception("Could not note the result of command %s", cmd)
+
+    def _handle(self, cmd: str, payload: dict) -> str:
+        """Carry out one command; returns its result for the window."""
+        result = "ok"
+        if cmd == "sync_now":   # runs once even while paused; does not un-pause
+            result = self._request(payload, None)
+        elif cmd in MANUAL_MODES:
+            result = self._request(payload, MANUAL_MODES[cmd], retry=cmd == "retry_failed")
+        elif cmd == "pause":
+            self._set_paused(True)
+            self._restart_after = False
+            self._asked.update(self._queue)     # go on after "resume"
+            self._queue.clear()
+            self.stop_current()
+            self.channel.publish(paused=True)
+        elif cmd == "resume":
+            self._set_paused(False)
+            for sch in self._all_schedules():
+                sch.run_now()
+            self.channel.publish(paused=False)
+        elif cmd == "stop":
+            self._queue.clear()
+            self._asked.clear()
+            self._restart_after = False
+            self.stop_current()
+        elif cmd == "restart":
+            if self.busy:
+                self._restart_after = True
                 self.stop_current()
-                self.channel.publish(paused=True)
-            elif cmd == "resume":
-                self._set_paused(False)
-                for sch in self._all_schedules():
-                    sch.run_now()
-                self.channel.publish(paused=False)
-            elif cmd == "stop":
-                self._queue.clear()
-                self._asked.clear()
-                self._restart_after = False
-                self.stop_current()
-            elif cmd == "restart":
-                if self.busy:
-                    self._restart_after = True
-                    self.stop_current()
-                else:
-                    result = "nothing is running"
-            elif cmd == "auth_changed":
-                self._check_auth_recovered(force=True)
-            elif cmd in ("reload_settings", "accounts_changed"):
-                self._refresh_accounts()
-                self._apply_settings()
-            elif cmd == "shutdown":
-                self.request_shutdown()
-            elif cmd == "check_updates":
-                self.updates.check_now()
-            elif cmd == "install_update":
-                result = self.updates.request_install(str(payload.get("version", "")),
-                                                      bool(payload.get("stop_backup")))
-            elif cmd == "cancel_update":
-                self.updates.cancel()
             else:
-                result = "unknown"
-            self.channel.complete(cid, result)
+                result = "nothing is running"
+        elif cmd == "auth_changed":
+            self._check_auth_recovered(force=True)
+        elif cmd in ("reload_settings", "accounts_changed"):
+            self._refresh_accounts()
+            self._apply_settings()
+        elif cmd == "shutdown":
+            self.request_shutdown()
+        elif cmd == "check_updates":
+            self.updates.check_now()
+        elif cmd == "install_update":
+            result = self.updates.request_install(str(payload.get("version", "")),
+                                                  bool(payload.get("stop_backup")))
+        elif cmd == "cancel_update":
+            self.updates.cancel()
+        else:
+            result = "unknown"
+        return result
 
     def _request(self, payload: dict, mode: SyncMode | None, *, retry: bool = False) -> str:
         """Queue a backup for the account in the payload (enabled or not), or for every
