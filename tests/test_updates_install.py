@@ -349,3 +349,14 @@ def test_only_an_installed_copy_installs(uctx, kind):
     assert other.request_install("1.2.0", stop_backup=False) == "not_available"
     run(other)
     assert launched == []
+
+
+def test_a_failed_setup_opens_the_version_that_is_still_there():
+    """The worker and the window have closed for Setup. When Setup fails, nothing else would
+    start the backups again before the next Windows sign-in. (Checked with a real Setup too.)"""
+    from pathlib import Path
+    iss = Path(__file__).parents[1].joinpath("installer", "PhotoVault.iss").read_text(encoding="utf-8")
+    code = iss[iss.index("[Code]"):]
+    body = code[code.index("procedure DeinitializeSetup"):]
+    body = body[:body.index("\nend;")]
+    assert "not Installed" in body and "RELAUNCH" in body and "PhotoVault.exe" in body

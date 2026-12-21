@@ -75,6 +75,34 @@ begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
+var
+  Installed: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+// The app closed itself for this update. When Setup failed, open the version that is still
+// there: its window says that the update did not finish, and backups go on.
+procedure DeinitializeSetup();
+var
+  Folder: String;
+  ResultCode: Integer;
+begin
+  if not Installed and (ExpandConstant('{param:RELAUNCH|0}') = '1') then
+  begin
+    try
+      Folder := ExpandConstant('{app}');
+    except
+      Folder := ExpandConstant('{localappdata}\Programs\PhotoVault');   // failed very early
+    end;
+    if FileExists(Folder + '\PhotoVault.exe') then
+      Exec(Folder + '\PhotoVault.exe', '--gui', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
