@@ -6,6 +6,7 @@ never be overwritten by a later (possibly smaller or corrupt) copy.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
@@ -13,6 +14,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Iterator
+
+log = logging.getLogger(__name__)
 
 TEMP_SUFFIX = ".pvtmp"
 
@@ -29,6 +32,16 @@ def _fsync_dir(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def flush_to_disk(path: Path) -> None:
+    """Wait until a file another program wrote (icloudpd does not wait) is really on the disk,
+    so a record of it can never outlive its content in a power cut. Changes nothing in it."""
+    try:
+        with open(path, "r+b") as fh:      # Windows only flushes files opened for writing
+            os.fsync(fh.fileno())
+    except PermissionError:
+        log.info("Could not flush %s (read-only or in use)", path.name)
 
 
 def rename_no_overwrite(src: Path, dest: Path) -> None:

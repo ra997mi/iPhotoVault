@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable
 
 from app.database.repositories import MediaRepository
-from app.storage.atomic import atomic_move
+from app.storage.atomic import atomic_move, flush_to_disk
 from app.storage.hashing import sha256_file
 from app.storage.layout import LibraryLayout
 from app.storage.verify import looks_valid
@@ -153,6 +153,8 @@ class LibraryIndexer:
                 continue
             try:
                 digest = sha256_file(path, should_cancel=(cancel.is_set if cancel else None))
+                if not row:
+                    flush_to_disk(path)
             except InterruptedError:
                 res.cancelled = True
                 flush()

@@ -23,6 +23,7 @@ from typing import Callable
 from app.database.connection import Database
 from app.database.repositories import MediaRepository
 from app.downloader.indexer import make_record
+from app.storage.atomic import flush_to_disk
 from app.storage.hashing import sha256_file
 from app.storage.layout import LibraryLayout, _is_inside
 from app.storage.verify import looks_valid
@@ -113,5 +114,6 @@ class LiveRecorder:
         if not ok:
             return False
         digest = sha256_file(path, should_cancel=self.cancel.is_set)
+        flush_to_disk(path)
         _, is_new = media.record_local_file(self.account_id, **make_record(rel, *kind, st, digest))
         return is_new
