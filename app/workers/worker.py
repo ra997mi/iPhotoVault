@@ -167,7 +167,6 @@ class WorkerService:
         self._asked = {aid: m for aid, m in self._asked.items() if aid in self.schedulers}
 
     def _update_health(self, account_id: int) -> None:
-        """Counts every record, so it is only done when something can have changed."""
         h = backup_health(MediaRepository(self.ctx.db, account_id),
                           SyncRepository(self.ctx.db, account_id))
         self._accounts[account_id]["health"] = {"kind": h.kind, "text": h.text}

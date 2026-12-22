@@ -181,7 +181,14 @@ class MediaRepository:
 
     def count_missing(self) -> int:
         """Files with a record that are not in the backup now, whatever was tried since."""
-        return sum(n for status, n in self.counts_by_status().items() if status != "completed")
+        # Home asks every second. The leading + keeps SQLite on the index by status, which holds
+        # only these few rows; by account it would read every record.
+        scope = "" if self.account_id is None else " AND +account_id = ?"
+        row = self.db.query_one(
+            "SELECT COUNT(*) FROM media WHERE download_status IN "
+            f"('pending','downloading','verifying','failed','missing','skipped'){scope}",
+            () if self.account_id is None else (self.account_id,))
+        return int(row[0])
 
     def mark_all_missing(self, media_ids: Iterable[int], reason: str) -> None:
         with self.db.transaction() as c:
@@ -544,6 +551,16 @@ class SyncRepository:
             + "ORDER BY completed_at DESC LIMIT 1", p)
 
 # ---------------------------------------------------------------- settings (raw)
+def records_marker(db: Database) -> tuple:
+    """Changes whenever files, backups or their events were added, removed or changed state,
+    by any program. Read from the indexes only, so it is cheap enough for every second."""
+    return tuple(tuple(row) for sql in (
+        "SELECT download_status, COUNT(*), MAX(id) FROM media GROUP BY 1",
+        "SELECT status, COUNT(*), MAX(id) FROM sync_jobs GROUP BY 1",
+        "SELECT (SELECT MAX(id) FROM sync_history), (SELECT MAX(id) FROM sync_events)")
+        for row in db.query_all(sql))
+
+
 class SettingsRepository:
     def __init__(self, db: Database) -> None:
         self.db = db

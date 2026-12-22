@@ -15,7 +15,7 @@ from app.gui.modern import HeroCard, ProgressRing, RecentStrip, add_shadow
 from app.gui.widgets import (Page, StatCard, StatusDot, human_bytes, human_time, label,
                              confirm, open_path)
 from app.services.health import plural
-from app.services.library_numbers import library_numbers
+from app.services.library_numbers import NumbersCache
 
 
 class DashboardPage(Page):
@@ -156,6 +156,7 @@ class DashboardPage(Page):
         self.b_retry.clicked.connect(lambda: win.request_backup("retry_failed"))
         self.b_full.clicked.connect(lambda: win.request_backup("full_scan"))
         self.b_open.clicked.connect(self._open_folder)
+        self._numbers = NumbersCache(win.ctx.db)
         self._recent_marker = None
         self.apply_look(win.palette_)
         self._show_recent()
@@ -219,7 +220,7 @@ class DashboardPage(Page):
         self.accounts_table.setVisible(len(entries) > 1)
         self.accounts_table.setRowCount(len(entries))
         for i, e in enumerate(entries):
-            numbers = library_numbers(self.win.ctx.db, e["id"])
+            numbers = self._numbers[e["id"]]
             for k, v in enumerate([e.get("name") or e.get("apple_id", ""),
                                    human_time(numbers.last_backup) if numbers.last_backup else "Never",
                                    account_status(e, numbers)]):
@@ -233,6 +234,7 @@ class DashboardPage(Page):
 
     def refresh(self, state: dict) -> None:
         self.update_banner.refresh(state)
+        self._numbers.current()
         self._show_accounts(state.get("accounts") or [])
         facts = self._facts(state)
         self._apply(home_view(facts), facts)
@@ -248,7 +250,7 @@ class DashboardPage(Page):
         account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
         return HomeFacts(state, self.win.client.is_alive(), ctx.account_id, s.apple_id,
                          s.backup_folder, s.auto_sync, s.sync_interval_minutes,
-                         dict(account) if account else {}, library_numbers(ctx.db, ctx.account_id))
+                         dict(account) if account else {}, self._numbers[ctx.account_id])
 
     def _apply(self, view: HomeView, facts: HomeFacts) -> None:
         self.dot.set(view.kind)
