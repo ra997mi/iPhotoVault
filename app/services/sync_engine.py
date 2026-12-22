@@ -107,6 +107,17 @@ class SyncResult:
     index: IndexResult | None = None
 
 
+@dataclass(frozen=True)
+class RunPlan:
+    """What the check before a run found out."""
+    mode: SyncMode                   # a quick check becomes a full one when files may be missing
+    apple_id: str
+    account_id: int
+    layout: LibraryLayout
+    settings: object                 # as they were when the run started
+    low_space: bool
+
+
 class SyncEngine:
     def __init__(self, ctx, *, engine: IcloudpdInfo | None = None,
                  on_progress: Callable[[SyncProgress], None] | None = None) -> None:
@@ -145,10 +156,22 @@ class SyncEngine:
     # ------------------------------------------------------------- main entry
     def run(self, mode: SyncMode, cancel: threading.Event | None = None) -> SyncResult:
         cancel = cancel or threading.Event()
-        s = self.ctx.settings
         self.progress = SyncProgress(mode=mode.value, started_at=utc_now())
         self._emit(force=True)
+        plan = self._check(mode)
+        if isinstance(plan, SyncResult):
+            return plan
+        self.progress.mode = plan.mode.value
+        result, started = self._open_job(plan)
+        self._work(plan, result, cancel)
+        self._record_ending(plan, result, started, cancelled=cancel.is_set())
+        self.progress.phase = "done"
+        self._emit(force=True)
+        return result
 
+    def _check(self, mode: SyncMode) -> RunPlan | SyncResult:
+        """What to do, or why nothing can be done. Records nothing."""
+        s = self.ctx.settings
         if not s.backup_folder or (mode != SyncMode.VERIFY and not s.apple_id):
             return SyncResult(Outcome.NOT_CONFIGURED, MESSAGES[Outcome.NOT_CONFIGURED], mode)
         # Only the first backup creates the folder. Later, a folder that is gone means the drive
@@ -173,74 +196,44 @@ class SyncEngine:
         account_id = self.ctx.account_id if self.ctx.account_id is not None \
             else self.ctx.accounts.upsert(apple_id)
         layout.ensure()
-
         if mode == SyncMode.INCREMENTAL and (not self.ctx.sync.has_completed(
                 ["full_scan", "rescan", "retry_failed"]) or self.ctx.sync.has_gap()):
             # The first backup, and the one after an interrupted run, walk the whole library.
             mode = SyncMode.FULL
-            self.progress.mode = mode.value
+        return RunPlan(mode, apple_id, account_id, layout, s,
+                       low_space=dest.state != DestinationState.OK)
 
-        job_id = self.ctx.sync.create_job(mode.value, account_id)
+    def _open_job(self, plan: RunPlan) -> tuple[SyncResult, str]:
+        job_id = self.ctx.sync.create_job(plan.mode.value, plan.account_id)
         self.ctx.sync.set_status(job_id, "running")
         started = utc_now()
-        self._event(job_id, "info", f"{mode.value.replace('_', ' ').capitalize()} started")
-        result = SyncResult(Outcome.SUCCESS, "", mode, job_id, low_space=not dest.state == DestinationState.OK)
-        if result.low_space:
+        self._event(job_id, "info", f"{plan.mode.value.replace('_', ' ').capitalize()} started")
+        if plan.low_space:
             self._event(job_id, "warning", "The backup drive is almost full.")
+        return SyncResult(Outcome.SUCCESS, "", plan.mode, job_id, low_space=plan.low_space), started
 
+    def _work(self, plan: RunPlan, result: SyncResult, cancel: threading.Event) -> None:
+        """Download, check the files, read the albums. Every error ends up in the result."""
+        mode, job_id = plan.mode, result.job_id
         try:
-            if mode in (SyncMode.VERIFY, SyncMode.ALBUMS):
-                pass
-            else:
-                if not self.session_lock.acquire(timeout=self.lock_wait_s):
-                    result.outcome = Outcome.BUSY
-                else:
+            if mode not in (SyncMode.VERIFY, SyncMode.ALBUMS):
+                if self.session_lock.acquire(timeout=self.lock_wait_s):
                     try:
-                        self._download(mode, apple_id, account_id, layout, job_id, cancel, result)
+                        self._download(mode, plan.apple_id, plan.account_id, plan.layout, job_id,
+                                       cancel, result)
                     finally:
                         self.session_lock.release()
-
+                else:
+                    result.outcome = Outcome.BUSY
             # Always index what is on disk, even after a failed or cancelled download,
             # so every completed file is verified and counted.
             if result.outcome not in (Outcome.ENGINE_MISSING, Outcome.DESTINATION_UNAVAILABLE) and not (
                     cancel.is_set() and mode != SyncMode.VERIFY):
-                self.progress.phase = "verifying"
-                self._emit(force=True)
-                full_verify = mode in (SyncMode.RESCAN, SyncMode.VERIFY)
-                idx = LibraryIndexer(self.ctx.media, layout, account_id).run(
-                    full_verify=full_verify, cancel=cancel,
-                    progress=lambda rel, n: self._set_current(rel))
-                result.index = idx
-                result.new_media += idx.new_files   # plus those recorded during the download
-                result.files_found = idx.scanned
-                if idx.quarantined:
-                    self._event(job_id, "warning",
-                                f"{len(idx.quarantined)} damaged file(s) moved to Quarantine; "
-                                "they will be downloaded again.")
-                if idx.missing:
-                    self._event(job_id, "warning",
-                                f"{len(idx.missing)} file(s) are missing from the backup folder; "
-                                "they will be downloaded again.")
-                if idx.unreadable:
-                    self._event(job_id, "warning",
-                                f"{len(idx.unreadable)} file(s) or folder(s) could not be read and were "
-                                f"not checked this time, for example {idx.unreadable[0]}")
-                    for rel in idx.unreadable[:100]:
-                        self._event(job_id, "warning", UNREADABLE_PREFIX + rel)
-                for rel in idx.not_moved[:20]:
-                    self._event(job_id, "error", f"{rel} is damaged but could not be moved to "
-                                                 "Quarantine. Is it open in another program?")
-                result.files_failed += len(idx.not_moved)
-                result.needs_full_scan = bool(idx.quarantined or idx.missing)
-                if idx.cancelled:
-                    result.outcome = Outcome.CANCELLED
-                elif not layout.is_backup():   # the drive went away, or another took its place
-                    result.outcome = Outcome.DESTINATION_UNAVAILABLE
-
+                self._check_files(plan, result, cancel)
             if (mode == SyncMode.ALBUMS or (mode in (SyncMode.FULL, SyncMode.RESCAN)
                                             and self.ctx.settings.sync_album_membership)) \
                     and result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL):
-                self._albums(apple_id, account_id, layout, job_id, cancel, result)
+                self._albums(plan.apple_id, plan.account_id, plan.layout, job_id, cancel, result)
         except IcloudpdNotFound:
             result.outcome = Outcome.ENGINE_MISSING
         except PermissionError:
@@ -254,34 +247,46 @@ class SyncEngine:
             result.errors.append(f"{type(exc).__name__}: {exc}")
             log.exception("Sync failed")
 
-        if cancel.is_set() and result.outcome == Outcome.SUCCESS:
+    def _check_files(self, plan: RunPlan, result: SyncResult, cancel: threading.Event) -> None:
+        """Verify and record what is in the backup folder, and report what is wrong with it."""
+        self.progress.phase = "verifying"
+        self._emit(force=True)
+        idx = LibraryIndexer(self.ctx.media, plan.layout, plan.account_id).run(
+            full_verify=plan.mode in (SyncMode.RESCAN, SyncMode.VERIFY), cancel=cancel,
+            progress=lambda rel, n: self._set_current(rel))
+        result.index = idx
+        result.new_media += idx.new_files   # plus those recorded during the download
+        result.files_found = idx.scanned
+        for level, message in _file_problems(idx):
+            self._event(result.job_id, level, message)
+        result.files_failed += len(idx.not_moved)
+        result.needs_full_scan = bool(idx.quarantined or idx.missing)
+        if idx.cancelled:
             result.outcome = Outcome.CANCELLED
-        if result.outcome == Outcome.SUCCESS and result.files_failed:
-            result.outcome = Outcome.PARTIAL
+        elif not plan.layout.is_backup():   # the drive went away, or another took its place
+            result.outcome = Outcome.DESTINATION_UNAVAILABLE
+
+    def _record_ending(self, plan: RunPlan, result: SyncResult, started: str, *,
+                       cancelled: bool) -> None:
+        result.outcome = final_outcome(result.outcome, result.files_failed, cancelled)
         if result.outcome == Outcome.SUCCESS:
             result.message = result.message or _reservations(result)
         result.message = result.message or MESSAGES[result.outcome]
+        finished = result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL)
 
-        job_status = {Outcome.SUCCESS: "completed", Outcome.PARTIAL: "completed",
-                      Outcome.CANCELLED: "cancelled"}.get(result.outcome, "failed")
-        if mode in (SyncMode.FULL, SyncMode.RETRY_FAILED, SyncMode.RESCAN) and \
-                result.outcome == Outcome.PARTIAL:
-            job_status = "failed"  # a partial full scan does not count as a completed one
-        self.ctx.sync.set_status(job_id, job_status,
-                                 None if job_status == "completed" else result.message)
+        status = job_status(plan.mode, result.outcome)
+        self.ctx.sync.set_status(result.job_id, status,
+                                 None if status == "completed" else result.message)
         self.ctx.sync.record_history(
-            job_id=job_id, started_at=started, completed_at=utc_now(),
+            job_id=result.job_id, started_at=started, completed_at=utc_now(),
             files_found=result.files_found, files_downloaded=result.files_downloaded,
             files_failed=result.files_failed, bytes_downloaded=result.bytes_downloaded,
-            succeeded=result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL))
+            succeeded=finished)
         level = "info" if result.outcome in (Outcome.SUCCESS, Outcome.CANCELLED) else "warning"
-        self._event(job_id, level, f"{result.message} ({result.files_downloaded} downloaded, "
-                                   f"{result.files_failed} failed)")
-        if result.outcome in (Outcome.SUCCESS, Outcome.PARTIAL):
-            self._snapshot_database(layout, account_id, s)
-        self.progress.phase = "done"
-        self._emit(force=True)
-        return result
+        self._event(result.job_id, level, f"{result.message} ({result.files_downloaded} downloaded, "
+                                          f"{result.files_failed} failed)")
+        if finished:
+            self._snapshot_database(plan.layout, plan.account_id, plan.settings)
 
     def _set_current(self, rel: str) -> None:
         self.progress.current = rel
@@ -604,6 +609,37 @@ class SyncEngine:
                 except OSError as cleanup_exc:
                     log.warning("Could not remove the unfinished database copy: %s",
                                 cleanup_exc)
+
+
+def final_outcome(outcome: Outcome, files_failed: int, cancelled: bool) -> Outcome:
+    """Only a run that would count as a success can still turn into something less."""
+    if outcome != Outcome.SUCCESS:
+        return outcome
+    return Outcome.CANCELLED if cancelled else Outcome.PARTIAL if files_failed else outcome
+
+
+def job_status(mode: SyncMode, outcome: Outcome) -> str:
+    if outcome == Outcome.PARTIAL and mode in (SyncMode.FULL, SyncMode.RETRY_FAILED, SyncMode.RESCAN):
+        return "failed"              # a partial full scan does not count as a completed one
+    return {Outcome.SUCCESS: "completed", Outcome.PARTIAL: "completed",
+            Outcome.CANCELLED: "cancelled"}.get(outcome, "failed")
+
+
+def _file_problems(idx: IndexResult) -> list[tuple[str, str]]:
+    """(level, message) for the event list."""
+    out = []
+    if idx.quarantined:
+        out.append(("warning", f"{len(idx.quarantined)} damaged file(s) moved to Quarantine; "
+                               "they will be downloaded again."))
+    if idx.missing:
+        out.append(("warning", f"{len(idx.missing)} file(s) are missing from the backup folder; "
+                               "they will be downloaded again."))
+    if idx.unreadable:
+        out.append(("warning", f"{len(idx.unreadable)} file(s) or folder(s) could not be read and were "
+                               f"not checked this time, for example {idx.unreadable[0]}"))
+        out += [("warning", UNREADABLE_PREFIX + rel) for rel in idx.unreadable[:100]]
+    return out + [("error", f"{rel} is damaged but could not be moved to Quarantine. "
+                            "Is it open in another program?") for rel in idx.not_moved[:20]]
 
 
 def _reservations(result: SyncResult) -> str:
