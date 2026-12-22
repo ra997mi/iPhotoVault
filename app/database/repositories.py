@@ -613,7 +613,7 @@ class SyncRepository:
             + ("" if self.account_id is None else "AND job_id IS NOT NULL ")
             + "ORDER BY completed_at DESC LIMIT 1", p)
 
-# ---------------------------------------------------------------- settings (raw)
+# ---------------------------------------------------------------- has anything changed?
 def library_marker(conn, account_id: int) -> tuple:
     """Equal for two databases that hold the same files and albums of this account."""
     return (*conn.execute(
@@ -634,6 +634,7 @@ def records_marker(db: Database) -> tuple:
         for row in db.query_all(sql))
 
 
+# ---------------------------------------------------------------- settings (raw)
 class SettingsRepository:
     def __init__(self, db: Database) -> None:
         self.db = db

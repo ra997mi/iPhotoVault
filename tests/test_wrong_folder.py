@@ -95,3 +95,24 @@ def test_a_folder_set_on_the_command_line_is_ready_too(ctx, fake_cloud, tmp_path
     scoped = ctx.for_account(account["id"])
     assert scoped.settings.backup_folder == str(tmp_path / "New")
     assert run(scoped, fake_cloud).outcome == Outcome.SUCCESS
+
+
+def test_a_folder_of_an_older_version_that_never_finished_a_backup_is_recognised(ctx, fake_cloud):
+    """1.1.0 made the Database folder at the end of the first complete backup."""
+    library(fake_cloud)
+    run(ctx, fake_cloud)
+    shutil.rmtree(ctx.backup / "Database")
+    next(ctx.backup.rglob("IMG_0003.MOV")).unlink()
+    res = run(ctx, fake_cloud, SyncMode.FULL)
+    assert res.outcome == Outcome.SUCCESS, res.message
+    assert ctx.media.counts_by_status() == {"completed": 5}
+
+
+def test_a_folder_with_other_files_of_the_same_name_is_not_taken_for_the_backup(ctx, fake_cloud):
+    library(fake_cloud)
+    run(ctx, fake_cloud)
+    shutil.rmtree(ctx.backup / "Database")
+    for path in [p for p in ctx.backup.rglob("*") if p.is_file()]:
+        path.write_bytes(b"something else")
+    assert run(ctx, fake_cloud, SyncMode.FULL).outcome == Outcome.DESTINATION_UNAVAILABLE
+    assert ctx.media.counts_by_status() == {"completed": 5}

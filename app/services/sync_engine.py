@@ -190,7 +190,7 @@ class SyncEngine:
         if dest.state == DestinationState.NOT_WRITABLE:
             return SyncResult(Outcome.PERMISSION_DENIED, MESSAGES[Outcome.PERMISSION_DENIED], mode)
         layout = LibraryLayout.from_settings(s.backup_folder, s)
-        if not first and not layout.is_backup():
+        if not first and not (layout.is_backup() or self._holds_recorded_files(layout)):
             return SyncResult(Outcome.DESTINATION_UNAVAILABLE, WRONG_FOLDER_MESSAGE, mode)
         if mode != SyncMode.VERIFY and dest.free_bytes < MIN_FREE_BYTES:
             return SyncResult(Outcome.DISK_FULL, MESSAGES[Outcome.DISK_FULL], mode)
@@ -205,6 +205,17 @@ class SyncEngine:
             mode = SyncMode.FULL
         return RunPlan(mode, apple_id, account_id, layout, s,
                        low_space=dest.state != DestinationState.OK)
+
+    def _holds_recorded_files(self, layout: LibraryLayout) -> bool:
+        """Up to version 1.1.0 only a finished backup made the Database folder. Where every
+        backup was cut short, its photos tell that this is the right folder."""
+        for row in self.ctx.media.completed_files()[:1000]:
+            try:
+                if (layout.root / row["local_path"].replace("\\", "/")).stat().st_size == row["file_size"]:
+                    return True
+            except OSError:
+                pass
+        return False
 
     def _open_job(self, plan: RunPlan) -> tuple[SyncResult, str]:
         job_id = self.ctx.sync.create_job(plan.mode.value, plan.account_id)
