@@ -9,23 +9,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from app.database.repositories import MediaRepository, SyncRepository
+from app.gui.home_view import HomeFacts, HomeView, account_status, home_view
 from app.gui.update_banner import UpdateBanner
 from app.gui.modern import HeroCard, ProgressRing, RecentStrip, add_shadow
 from app.gui.widgets import (Page, StatCard, StatusDot, human_bytes, human_time, label,
                              confirm, open_path)
-from app.services.health import Health, backup_health, plural
-
-STATUS_TEXT = {
-    "syncing": ("busy", "Backing up"),
-    "paused": ("warn", "Paused"),
-    "auth_required": ("bad", "iCloud sign-in needed"),
-    "waiting_network": ("warn", "Waiting for internet"),
-    "waiting_destination": ("bad", "Backup drive not available"),
-    "not_configured": ("warn", "Set up iPhotoVault"),
-    "error": ("bad", "Last backup had a problem"),
-    "stopped": ("idle", "Background backup is not running"),
-}
+from app.services.health import plural
+from app.services.library_numbers import library_numbers
 
 
 class DashboardPage(Page):
@@ -145,6 +135,10 @@ class DashboardPage(Page):
         for attr, glyph in glyphs.items():
             getattr(self, attr).set_glyph(glyph)
         self.cards = self.main_cards + detail_cards
+        self.told = {"icloud": self.c_icloud, "auth": self.c_auth, "photos": self.c_photos,
+                     "videos": self.c_videos, "total": self.c_total, "pending": self.c_pending,
+                     "failed": self.c_failed, "used": self.c_used, "last": self.c_last,
+                     "next": self.c_next, "speed": self.c_speed}       # filled by home_view()
 
         # every account's state, shown once a second account is added
         self.family_title = label("Family accounts", wrap=False)
@@ -225,16 +219,10 @@ class DashboardPage(Page):
         self.accounts_table.setVisible(len(entries) > 1)
         self.accounts_table.setRowCount(len(entries))
         for i, e in enumerate(entries):
-            sync = SyncRepository(self.win.ctx.db, e["id"])
-            last_ok = sync.last_successful()
-            finished = last_ok["completed_at"] if last_ok else None
-            status = STATUS_TEXT.get(e.get("status"), ("idle", e.get("status") or ""))[1]
-            if e.get("status") == "idle":
-                status = backup_health(MediaRepository(self.win.ctx.db, e["id"]), sync).text
-            if e.get("queued") and e.get("status") != "syncing":
-                status = "Waiting for its turn"
+            numbers = library_numbers(self.win.ctx.db, e["id"])
             for k, v in enumerate([e.get("name") or e.get("apple_id", ""),
-                                   human_time(finished) if finished else "Never", status]):
+                                   human_time(numbers.last_backup) if numbers.last_backup else "Never",
+                                   account_status(e, numbers)]):
                 self.accounts_table.setItem(i, k, QTableWidgetItem(v))
         self.accounts_table.resizeColumnsToContents()
 
@@ -245,126 +233,45 @@ class DashboardPage(Page):
 
     def refresh(self, state: dict) -> None:
         self.update_banner.refresh(state)
+        self._show_accounts(state.get("accounts") or [])
+        facts = self._facts(state)
+        self._apply(home_view(facts), facts)
+        self._show_free_space(facts.backup_folder)
+        shown = (facts.account_id, sum(facts.numbers.by_type.values()))
+        if self._recent_marker != shown:
+            self._recent_marker = shown
+            self._show_recent()
+
+    def _facts(self, state: dict) -> HomeFacts:
         ctx = self.win.ctx
         s = ctx.settings
-        alive = self.win.client.is_alive()
-        entries = state.get("accounts") or []
-        self._show_accounts(entries)
-        # the account shown: its own status, progress and result when the worker lists it
-        mine = next((e for e in entries if e.get("id") == ctx.account_id), None)
-        status = (mine or state).get("status", "stopped") if alive else "stopped"
-        if not s.apple_id or not s.backup_folder:
-            status = "not_configured"
-        kind, text = STATUS_TEXT.get(status, ("idle", status))
-        prog = state.get("progress") or {}
-        if prog.get("account_id") not in (None, ctx.account_id):
-            prog = {}                        # another account is backing up
-        last = (mine.get("last_result") if mine else state.get("last_result")) or {}
-        detail = (mine or state).get("message", "")
-        nxt = (mine if mine and "next_run_at" in mine else state).get("next_run_at")
-        health = Health("idle", "")
         account = ctx.accounts.get_by_identifier(s.apple_id.lower()) if s.apple_id else None
-        # Two switches: Settings > Back up automatically (all accounts) and the account's own
-        # "Include in automatic backups". next_run_at is the worker's next run over the
-        # included accounts only, so it says nothing about an account that is left out.
-        included = bool(account and account["enabled"])
-        auto = s.auto_sync and included
-        if not s.auto_sync:
-            auto_off = "automatic backups are off (Settings)"
-        else:
-            auto_off = ("this account is not in automatic backups (turn on "
-                        "\u201cInclude in automatic backups\u201d on the Account page)")
-        if status == "syncing":
-            phase = prog.get("phase", "")
-            if phase == "verifying":
-                text = "Verifying downloaded files"
-            elif phase == "albums":
-                text = "Reading album information"
-            n = prog.get("downloaded", 0)
-            detail = f"{n:,} file(s) downloaded this run"
-            if prog.get("current"):
-                detail += f" · {prog['current']}"
-        elif status == "idle":
-            last_ok = ctx.sync.last_successful()
-            health = backup_health(ctx.media, ctx.sync)
-            kind, text = health.kind, health.text
-            when = human_time(last_ok["completed_at"]) if last_ok else "not yet"
-            plan = (auto_off if not auto else f"next {human_time(nxt)}" if nxt else
-                    "next after the backup that is running now")
-            detail = f"Last backup {when} · {plan}"
-            if health.hint:
-                detail = f"{health.hint}\n{detail}"
-        elif status == "stopped":
-            detail = "Backups only run while the background worker is running. It starts automatically when you sign in to Windows."
-        if mine and mine.get("queued") and status != "syncing" and alive:
-            running = next((e for e in entries if e.get("status") == "syncing"
-                            and e.get("id") != ctx.account_id), None)
-            if running:
-                kind = "busy"
-                text = f"Waiting for {running.get('name') or running.get('apple_id')}'s backup to finish"
-                detail = "Backups run one at a time. This one starts next."
-        self.dot.set(kind)
+        return HomeFacts(state, self.win.client.is_alive(), ctx.account_id, s.apple_id,
+                         s.backup_folder, s.auto_sync, s.sync_interval_minutes,
+                         dict(account) if account else {}, library_numbers(ctx.db, ctx.account_id))
+
+    def _apply(self, view: HomeView, facts: HomeFacts) -> None:
+        self.dot.set(view.kind)
         self.ring.set_state({"busy": "busy", "good": "ok", "warn": "attention", "bad": "attention"}
-                            .get(kind, "idle"), None)
-        self.headline.setText(text)
-        self.detail.setText(detail)
-        # Not while a full scan that may still bring them back is waiting to run.
-        self.forget_button.setVisible(health.can_forget and kind != "busy" and
-                                      ctx.account_id not in (state.get("full_needed") or []))
+                            .get(view.kind, "idle"), None)
+        self.headline.setText(view.headline)
+        self.detail.setText(view.detail)
+        self.forget_button.setVisible(view.can_forget)
+        self._action = view.action
+        self.main_action.setText(view.action_text)
+        self.main_action.setEnabled(view.action != "sync" or facts.alive)
+        self.b_retry.setVisible(view.can_retry)
+        self.b_retry.setEnabled(view.can_start)
+        self.b_full.setEnabled(view.can_start)
+        self.b_open.setEnabled(bool(facts.backup_folder))
+        for name, texts in view.cards.items():
+            self.told[name].set(*texts)
 
-        paused = state.get("paused", False) or status == "paused"
-        action = {"auth_required": ("Sign in", "account"), "not_configured": ("Set up", "_setup"),
-                  "waiting_destination": ("Choose folder", "account"),
-                  "stopped": ("Start background backup", "_start_worker"),
-                  "syncing": ("Pause", "pause")}.get(status)
-        if paused and status not in ("stopped", "not_configured"):
-            action = ("Resume", "resume")
-        self.main_action.setText(action[0] if action else "Back up now")
-        self._action = action[1] if action else "sync"
-        self.main_action.setEnabled(self._action != "sync" or alive)
-        self.b_retry.setEnabled(alive and status != "syncing")
-        self.b_full.setEnabled(alive and status != "syncing")
-        self.b_open.setEnabled(bool(s.backup_folder))
-
-        auth = account["auth_status"] if account else "signed_out"
-        self.c_auth.set({"authenticated": "Signed in", "expired": "Expired", "failed": "Failed",
-                         "needs_mfa": "Code needed", "authenticating": "Signing in…"}.get(auth, "Signed out"),
-                        human_time(account["last_authenticated"]) if account and account["last_authenticated"] else "")
-        conn = {"waiting_network": "Offline", "auth_required": "Sign-in needed"}.get(status)
-        self.c_icloud.set(conn or ("Connected" if auth == "authenticated" else "Not connected"),
-                          s.apple_id or "No Apple ID set")
-        expected = prog.get("expected") or state.get("icloud_items")
-        counts = ctx.media.completed_counts_by_type()
-        photos = counts.get("photo", 0) + counts.get("raw", 0)
-        videos = counts.get("video", 0)
-        live = counts.get("live_photo_video", 0)
-        self.c_photos.set(f"{photos:,}", f"{counts.get('raw', 0):,} RAW")
-        self.c_videos.set(f"{videos:,}", f"+ {live:,} Live Photo videos")
-        total = sum(counts.values())
-        self.c_total.set(f"{total:,}", "verified with SHA-256")
-        if expected:
-            pending = max(0, int(expected) - photos - videos)
-            self.c_pending.set(f"≈ {pending:,}", f"of {int(expected):,} items in iCloud")
-        else:
-            self.c_pending.set("—", "known during a full scan")
-        failed_now = ctx.media.count_missing()
-        self.c_failed.set(f"{last.get('failed', 0) + failed_now:,}", "retried automatically")
-        self.b_retry.setVisible(failed_now + last.get("failed", 0) > 0)
-        self.c_used.set(human_bytes(ctx.media.total_bytes_stored()))
-        if s.backup_folder:
-            try:
-                du = shutil.disk_usage(s.backup_folder)
-                self.c_free.set(human_bytes(du.free), f"of {human_bytes(du.total)}")
-            except OSError:
-                self.c_free.set("—", "drive not available")
-        last_ok = ctx.sync.last_successful()
-        self.c_last.set(human_time(last_ok["completed_at"]) if last_ok else "Never")
-        self.c_next.set(human_time(nxt) if nxt and auto and status not in ("paused", "auth_required")
-                        else "—",
-                        f"every {s.sync_interval_minutes} min" if auto else
-                        "off for this account" if s.auto_sync else "automatic sync off")
-        speed = prog.get("speed_bps", 0) if status == "syncing" else 0
-        self.c_speed.set(f"{human_bytes(speed)}/s" if speed else "—")
-        if self._recent_marker != (ctx.account_id, total):
-            self._recent_marker = (ctx.account_id, total)
-            self._show_recent()
+    def _show_free_space(self, folder: str) -> None:
+        if not folder:
+            return
+        try:
+            du = shutil.disk_usage(folder)
+            self.c_free.set(human_bytes(du.free), f"of {human_bytes(du.total)}")
+        except OSError:
+            self.c_free.set("—", "drive not available")

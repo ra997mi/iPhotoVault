@@ -27,7 +27,7 @@ def shown(page) -> dict:
 def fixed(home, gctx, monkeypatch):
     """Home of an account whose texts do not depend on the clock or the machine."""
     win, page = home
-    monkeypatch.setattr("app.gui.pages.dashboard.human_time", lambda iso, **k: f"<{iso[:4]}>" if iso else "—")
+    monkeypatch.setattr("app.gui.home_view.human_time", lambda iso, **k: f"<{iso[:4]}>" if iso else "—")
     year = win.ctx.sync.last_successful()["completed_at"][:4]
     return win, page, f"<{year}>"
 
