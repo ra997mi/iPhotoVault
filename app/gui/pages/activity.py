@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QPushButton, QTableWidget, QTableWidgetItem
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from app.gui.widgets import Page, confirm, human_bytes, human_time, label
+from app.services.health import plural
+from app.services.not_saved import not_saved
+
+LIST_LIMIT = 500
 
 JOB_NAMES = {"incremental": "Quick check", "full_scan": "Full scan", "retry_failed": "Retry failed",
              "rescan": "Full rescan + verify", "verify": "Verify library", "albums": "Albums",
@@ -47,6 +52,17 @@ class ActivityPage(Page):
         actions.addStretch(1)
         self.content.addLayout(actions)
 
+        self.not_saved_box = QWidget()       # only when something is missing
+        box = QVBoxLayout(self.not_saved_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        self.not_saved_title = label("", wrap=False)
+        box.addWidget(self.not_saved_title)
+        self.not_saved = _table(["File", "Why"])
+        self.not_saved.setMinimumHeight(140)
+        box.addWidget(self.not_saved)
+        self.not_saved_box.hide()
+        self.content.addWidget(self.not_saved_box)
+
         self.content.addWidget(label("Runs", wrap=False))
         self.runs = _table(["Type", "Status", "Started", "Finished", "Downloaded", "Failed", "Data", "Note"])
         self.runs.setMinimumHeight(260)
@@ -67,10 +83,28 @@ class ActivityPage(Page):
     def refresh(self, state: dict) -> None:
         syncing = state.get("status") == "syncing"
         if syncing or self._was_syncing:             # once more when it has ended
-            self.load()
+            self._load_runs()
+        if self._was_syncing and not syncing:
+            self._load_not_saved()
         self._was_syncing = syncing
 
+    def _load_not_saved(self) -> None:
+        items = not_saved(self.win.ctx.media, self.win.ctx.sync)
+        self.not_saved_box.setVisible(bool(items))
+        more = f" (the first {LIST_LIMIT:,} are shown)" if len(items) > LIST_LIMIT else ""
+        self.not_saved_title.setText(f"Not saved: {plural(len(items), 'file')}{more}")
+        items = items[:LIST_LIMIT]
+        self.not_saved.setRowCount(len(items))
+        for i, item in enumerate(items):
+            self.not_saved.setItem(i, 0, QTableWidgetItem(item.name))
+            self.not_saved.setItem(i, 1, QTableWidgetItem(item.why))
+        self.not_saved.resizeColumnToContents(0)
+
     def load(self) -> None:
+        self._load_not_saved()
+        self._load_runs()
+
+    def _load_runs(self) -> None:
         jobs = self.win.ctx.sync.jobs_with_numbers(200)
         self.runs.setRowCount(len(jobs))
         for i, j in enumerate(jobs):

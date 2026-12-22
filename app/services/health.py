@@ -39,8 +39,10 @@ def backup_health(media: MediaRepository, sync: SyncRepository) -> Health:
                       "They were backed up, but are no longer in the backup folder, and are "
                       "downloaded again only if they are still in iCloud.", missing, can_forget=True)
     if gap:
-        return Health("warn", "Some files could not be downloaded" if sync.last_backup_left_files()
-                      else "Last backup did not finish")
+        if sync.last_backup_left_files():
+            return Health("warn", "Some files could not be downloaded",
+                          "They are tried again automatically. Activity shows which.")
+        return Health("warn", "Last backup did not finish")
     if sync.last_successful() is None:
         return Health("idle", "No backup yet")
     if n := sync.unavailable_items():

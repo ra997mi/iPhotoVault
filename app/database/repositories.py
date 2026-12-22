@@ -16,6 +16,8 @@ AUTH_STATUSES = {"signed_out", "authenticating", "needs_mfa", "authenticated", "
 _HIDDEN_SQL = "lower(substr(replace(m.local_path, '/', '\\'), 1, 7)) = 'hidden\\'"
 
 
+_NOT_COMPLETED = "('pending','downloading','verifying','failed','missing','skipped')"
+
 # Starts the event of an item that iCloud lists but cannot deliver (see unavailable_items).
 UNAVAILABLE_PREFIX = "Not available in iCloud: "
 # The same for a file (or folder) in the backup that could not be read (see unreadable_files).
@@ -186,7 +188,7 @@ class MediaRepository:
         scope = "" if self.account_id is None else " AND +account_id = ?"
         row = self.db.query_one(
             "SELECT COUNT(*) FROM media WHERE download_status IN "
-            f"('pending','downloading','verifying','failed','missing','skipped'){scope}",
+            f"{_NOT_COMPLETED}{scope}",
             () if self.account_id is None else (self.account_id,))
         return int(row[0])
 
@@ -202,6 +204,22 @@ class MediaRepository:
             c.execute("DELETE FROM media_albums WHERE media_id IN "
                       f"(SELECT id FROM media WHERE download_status<>'completed'{scope})", p)
             return c.execute(f"DELETE FROM media WHERE download_status<>'completed'{scope}", p).rowcount
+
+    def not_completed(self):
+        # +account_id: see count_missing()
+        scope = "" if self.account_id is None else " AND +account_id = ?"
+        return self.db.query_all(
+            "SELECT filename, local_path, last_error FROM media WHERE download_status IN "
+            f"{_NOT_COMPLETED}{scope} ORDER BY local_path",
+            () if self.account_id is None else (self.account_id,))
+
+    def saved_since(self, when: str) -> dict[str, str]:
+        """File name in lower case -> when it was last checked, for files recorded since then."""
+        scope, p = self._scope()
+        rows = self.db.query_all(
+            "SELECT filename, MAX(verified_at) at FROM media WHERE download_status='completed' "
+            f"AND verified_at >= ?{scope} GROUP BY 1", (when, *p))
+        return {r["filename"].lower(): r["at"] for r in rows}
 
     def requeue_missing(self) -> int:
         scope, scope_p = self._scope()
@@ -551,6 +569,19 @@ class SyncRepository:
             f"(SELECT MAX(job_id) FROM sync_history WHERE succeeded=1{scope})",
             (UNREADABLE_PREFIX + "%", *p))
         return int(row[0])
+
+    def file_problems(self):
+        """Events about files that were not saved, oldest first: what went wrong since (and in)
+        the last complete scan, and what the last finished run could not read."""
+        scope, p = self._scope()
+        mine = f"(SELECT id FROM sync_jobs WHERE 1=1{scope})"
+        return self.db.query_all(
+            f"SELECT message, created_at FROM sync_events WHERE job_id IN {mine} AND ("
+            "(level='error' AND job_id >= (SELECT COALESCE(MAX(id), 0) FROM sync_jobs WHERE "
+            f"status='completed' AND job_type IN ('full_scan','rescan','retry_failed'){scope})) "
+            "OR (message LIKE ? AND job_id = (SELECT MAX(job_id) FROM sync_history WHERE succeeded=1 "
+            f"AND job_id IN {mine}))) ORDER BY id",
+            (*p, *p, UNREADABLE_PREFIX + "%", *p))
 
     def last_backup_left_files(self) -> bool:
         """The last backup ran to its end but some files failed."""
