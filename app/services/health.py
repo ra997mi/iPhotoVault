@@ -54,8 +54,8 @@ def backup_health(media: MediaRepository, sync: SyncRepository) -> Health:
                       "The next backup looks for everything that is missing.", missing)
     if missing:
         return Health("warn", f"{plural(missing, 'file')} {_verb(missing)} missing",
-                      "They were backed up, but are no longer in the backup folder, and are "
-                      "downloaded again only if they are still in iCloud.", missing, can_forget=True)
+                      "Backed up earlier, but no longer in the backup folder. Downloaded again "
+                      "only what is still in iCloud.", missing, can_forget=True)
     if gap:
         if sync.last_backup_left_files():
             return Health("warn", "Some files could not be downloaded",

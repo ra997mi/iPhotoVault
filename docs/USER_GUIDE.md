@@ -28,7 +28,7 @@ The sidebar has six places:
 | Home | Is everything backed up? One button for what to do next, and the numbers |
 | iCloud | Look through your iCloud library (look only) |
 | My Backup | The photos, videos and albums on this PC (tabs) |
-| Activity | Every backup run (Backups), and the Logs |
+| Activity | What is not saved and why, every backup run (Backups), and the Logs |
 | Account | Sign-in, backup folder and options of this account (Account); all Apple IDs and cameras (Devices) |
 | Settings | Settings for every account, Storage, About |
 

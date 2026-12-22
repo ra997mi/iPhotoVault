@@ -68,6 +68,10 @@ Last reviewed: 22 December 2026, against icloudpd 1.36.2 (source and Windows bui
 
 ## Windows
 
+- **Long paths.** Windows normally allows 260 characters for a path. A photo whose path in the
+    backup folder would be longer cannot be saved; Activity > *Not saved* then shows it. A short
+    backup folder such as `E:\iCloud` avoids this.
+
 19. **Task Scheduler, not a Windows Service.** A service can't read your Credential Manager
     entries. The background worker runs as a per-user task at sign-in, so backups run while
     you're signed in to Windows (also with the iPhotoVault window closed).
@@ -119,5 +123,6 @@ Last reviewed: 22 December 2026, against icloudpd 1.36.2 (source and Windows bui
 33. **Versions before 1.1.0 have no updater.** Install 1.1.0 by hand once.
 34. **A Setup that fails is not retried by itself.** If the silent install does not finish
     (a file in use, antivirus, a full disk), iPhotoVault shows "The update did not finish
-    installing" at its next start; click Try again, or install the Setup by hand. Until you open
-    the app or sign in to Windows again, no backups run.
+    installing" at its next start; click Try again, or install the Setup by hand. Setup opens the
+    installed version again after a failure. If it cannot (it was ended from outside), no backups
+    run until you open the app or sign in to Windows again.

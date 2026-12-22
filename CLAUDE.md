@@ -5,8 +5,8 @@ to local or external storage. Python 3.12+, PySide6, SQLite, icloudpd 1.36.2 as 
 engine, PyInstaller + Inno Setup for the installer.
 
 ## Status (1.1.0, released 2026-12-20)
-- All 10 milestones from the original brief are implemented; 606 tests (2 skip on Windows:
-  Linux-only checks), about 5 minutes. Builds and passes all tests on Windows 11.
+- All 10 milestones from the original brief are implemented; about 840 tests (2 skip on Windows:
+  Linux-only checks), about 2 minutes. Builds and passes all tests on Windows 11.
 - Tested by the owner with a real Apple account (sign-in, 2FA, backups). Further real-account
   tests only with the owner's go-ahead.
   Manual checks still open: Task Scheduler, tray/notifications, installer.
@@ -16,8 +16,8 @@ engine, PyInstaller + Inno Setup for the installer.
 - **Updater: released in 1.1.0.** `app/updates/` (worker side) and `app/gui/update_banner.py`.
   The public key is in `app/updates/keys.py`; the release build fails while it does not match
   the `UPDATE_SIGNING_KEY` secret. Not yet tested end to end (needs a release after 1.1.0).
-- **Unreleased on develop** (2026-12-22): fixes from a full review, see CHANGELOG.md. No build
-  or real-account test of them yet.
+- **Unreleased** (2026-12-22): fixes from a full review on develop, and the reliability programme
+  on the `cleanup` branch, see CHANGELOG.md. No build or real-account test of them yet.
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback
@@ -53,6 +53,19 @@ engine, PyInstaller + Inno Setup for the installer.
 - The visible name is `DISPLAY_NAME` ("iPhotoVault"). `APP_NAME` ("PhotoVault") names the data
   folder, Credential Manager entries, the scheduled task and program files: never change it.
 - Windows 10 1809+ is supported: icons fall back to Segoe MDL2 Assets, fonts to Segoe UI.
+- "Is the backup complete?" has one answer: `app/services/health.py`. Home, the family table, the
+  tray (`accounts[].health`, `overdue`) and `--status` (`backup_state`) all use it. What Home says
+  is decided in `app/gui/home_view.py` (plain functions; `tests/test_home_view.py` pins the texts).
+- A backup folder is recognised by its `Database\` folder (`LibraryLayout.is_backup()`), or for
+  1.1.0 and older by a recorded photo in it. Anything else is refused, never filled.
+- icloudpd.exe is a launcher plus a child process: end it only through `IcloudpdProcess.stop()`
+  (a job object, `app/downloader/process_tree.py`), never by killing the launcher.
+- `flush_to_disk()` comes before a new file is recorded as completed.
+- `refused_until` in `worker_state`: Apple asked to be left alone until then; only a person
+  ("Back up now", a new sign-in) may try earlier.
+- Events that name a photo that was not saved start with `UNAVAILABLE_PREFIX` / `UNREADABLE_PREFIX`
+  or keep icloudpd's words; `app/services/not_saved.py` turns them into the "Not saved" list.
+- SQL lives in `app/database` (`app/workers/ipc.py` owns the two worker tables).
 - Settings that are per account (`apple_id`, `backup_folder`, `icloud_domain`,
   `advanced_data_protection`, `include_hidden_in_backups`, `store_apple_id_password`) are read
   through `AppContext.for_account(id)`, never the global settings.
