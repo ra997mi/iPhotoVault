@@ -49,6 +49,7 @@ def gctx(tmp_path, memory_store, fake_cloud):
 
 @pytest.fixture
 def window(gctx, qtbot):
+    from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QApplication
     from app.gui.main_window import MainWindow
     holder = []
@@ -64,6 +65,8 @@ def window(gctx, qtbot):
         win.close()
         win.deleteLater()
     QApplication.processEvents()
+    # processEvents() leaves deleteLater() undone; every window left over slows the next tests
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def shot(widget, name):
