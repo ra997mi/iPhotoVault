@@ -16,8 +16,8 @@ engine, PyInstaller + Inno Setup for the installer.
 - **Updater: released in 1.1.0.** `app/updates/` (worker side) and `app/gui/update_banner.py`.
   The public key is in `app/updates/keys.py`; the release build fails while it does not match
   the `UPDATE_SIGNING_KEY` secret. Not yet tested end to end (needs a release after 1.1.0).
-- **Unreleased** (2026-12-22): fixes from a full review on develop, and the reliability programme
-  on the `cleanup` branch, see CHANGELOG.md. No build or real-account test of them yet.
+- **Unreleased on develop** (2026-12-22): fixes from a full review and the reliability programme,
+  see CHANGELOG.md. No build or real-account test of them yet.
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback
