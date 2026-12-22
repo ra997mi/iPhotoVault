@@ -4,9 +4,9 @@ Private backup of iCloud Photos (photos, videos, Live Photos, RAW) to a Windows 
 PC or an external drive. No Mac, no iPhone app, no third-party cloud. Nothing is ever deleted
 from iCloud, and nothing on your disk is overwritten.
 
-> **Version 1.1.0.** All features are built and covered by over 600 automated tests against a
-> simulated iCloud; it builds and passes them on Windows 11. It has also been tested with a
-> real Apple account (sign-in, two-step verification and backups). As with any backup, open
+> **Version 1.2.0.** All features are built and covered by over 800 automated tests against a
+> simulated iCloud; it builds and passes them on Windows 11. Version 1.1.0 was also tested with
+> a real Apple account (sign-in, two-step verification and backups). As with any backup, open
 > some of your own photos and videos before you rely on it. Read `docs/LIMITATIONS.md`.
 
 | Home | My Backup | Settings (dark) |

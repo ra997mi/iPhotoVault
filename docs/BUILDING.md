@@ -44,7 +44,7 @@ one, and release; people on older versions install that release by hand once.
 ## Making a release
 1. Set the new version in `app\__init__.py`, `pyproject.toml` and `installer\PhotoVault.iss`
    (`AppVersion`).
-2. In `CHANGELOG.md` rename `## Unreleased` to `## X.Y.Z (date)`: the release notes are taken
+2. In `CHANGELOG.md` rename `## Unreleased` (or `## X.Y.Z (not released yet)`) to `## X.Y.Z (date)`: the release notes are taken
    from the section with that number.
 3. Run the full test suite, commit, and push the tag `vX.Y.Z`. GitHub Actions tests, builds,
    signs and publishes the release; installed copies are offered it within a day.

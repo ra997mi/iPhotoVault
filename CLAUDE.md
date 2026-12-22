@@ -4,7 +4,7 @@ Windows 10/11 desktop app (shown as **iPhotoVault**) that backs up iCloud Photos
 to local or external storage. Python 3.12+, PySide6, SQLite, icloudpd 1.36.2 as the download
 engine, PyInstaller + Inno Setup for the installer.
 
-## Status (1.1.0, released 2026-12-20)
+## Status (1.2.0 on develop, not released; latest release 1.1.0, 2026-12-20)
 - All 10 milestones from the original brief are implemented; about 840 tests (2 skip on Windows:
   Linux-only checks), about 2 minutes. Builds and passes all tests on Windows 11.
 - Tested by the owner with a real Apple account (sign-in, 2FA, backups). Further real-account
@@ -16,8 +16,9 @@ engine, PyInstaller + Inno Setup for the installer.
 - **Updater: released in 1.1.0.** `app/updates/` (worker side) and `app/gui/update_banner.py`.
   The public key is in `app/updates/keys.py`; the release build fails while it does not match
   the `UPDATE_SIGNING_KEY` secret. Not yet tested end to end (needs a release after 1.1.0).
-- **Unreleased on develop** (2026-12-22): fixes from a full review and the reliability programme,
-  see CHANGELOG.md. No build or real-account test of them yet.
+- **1.2.0, not released** (2026-12-22): fixes from a full review and the reliability programme,
+  see CHANGELOG.md. Built on the owner's PC; no real-account test yet. Put the release date in
+  CHANGELOG.md before tagging.
 - **Multiple iCloud accounts: done.** Each account has its own backup folder, session folder,
   password entry and schedule; CLI takes `--account APPLE_ID`; `--status` lists `accounts`.
 - **iCloud viewer: done** (iCloud page; step 1 browse + badges, step 2 in-app video playback
