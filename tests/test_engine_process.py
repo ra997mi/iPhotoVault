@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -105,8 +106,11 @@ def test_folders_left_by_a_crash_are_removed_unless_in_use(tmp_path, monkeypatch
     starting.mkdir()
     other = tmp_path / "somebody-elses"
     other.mkdir()
-    proc = IcloudpdProcess([sys.executable, "-c", "input()"], []).start()
+    runs = threading.Event()            # Windows holds the folder only once the program runs
+    proc = IcloudpdProcess([sys.executable, "-c", "print('ready', flush=True); input()"], [],
+                           on_event=lambda ev: runs.set()).start()
     try:
+        assert runs.wait(30)
         used = next(p for p in tmp_path.glob("pv-icloudpd-*") if p not in (old, starting))
         process.remove_leftover_folders()
         assert not old.exists() and other.exists() and starting.exists()
