@@ -73,7 +73,7 @@ Last reviewed: 22 December 2026, against icloudpd 1.36.2 (source and Windows bui
     you're signed in to Windows (also with the iPhotoVault window closed).
 20. **Database location.** The database lives in `%LOCALAPPDATA%\PhotoVault\Database`, not
     in the backup folder, so it stays available when an external drive is unplugged. A copy is
-    written to `<backup>\Database\` after each successful backup.
+    written to `<backup>\Database\` after a successful backup that changed something, and at least once a day.
 21. **Video thumbnails** need ffmpeg. Without it, videos show a placeholder tile (they still
     open in your normal player).
 

@@ -551,6 +551,16 @@ class SyncRepository:
             + "ORDER BY completed_at DESC LIMIT 1", p)
 
 # ---------------------------------------------------------------- settings (raw)
+def library_marker(conn, account_id: int) -> tuple:
+    """Equal for two databases that hold the same files and albums of this account."""
+    return (*conn.execute(
+        "SELECT COUNT(*), SUM(download_status='completed'), SUM(file_size), MAX(id), MAX(verified_at) "
+        "FROM media WHERE account_id=?", (account_id,)).fetchone(),
+        *conn.execute(
+        "SELECT COUNT(*), SUM(album_id) FROM media_albums WHERE media_id IN "
+        "(SELECT id FROM media WHERE account_id=?)", (account_id,)).fetchone())
+
+
 def records_marker(db: Database) -> tuple:
     """Changes whenever files, backups or their events were added, removed or changed state,
     by any program. Read from the indexes only, so it is cheap enough for every second."""

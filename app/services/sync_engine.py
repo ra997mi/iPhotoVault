@@ -16,8 +16,10 @@ marks files backed up after verifying them.
 from __future__ import annotations
 
 import collections
+import contextlib
 import enum
 import logging
+import sqlite3
 import tempfile
 import threading
 import time
@@ -28,7 +30,7 @@ from typing import Callable
 from app.config import ACCOUNT_FIELDS
 from app.database.connection import Database, utc_now
 from app.database.repositories import (UNAVAILABLE_PREFIX, UNREADABLE_PREFIX, AccountRepository,
-                                       SettingsRepository)
+                                       SettingsRepository, library_marker)
 from app.downloader.indexer import IndexResult, LibraryIndexer
 from app.downloader.live_recorder import LiveRecorder
 from app.downloader.process import IcloudpdProcess
@@ -50,6 +52,7 @@ log = logging.getLogger(__name__)
 SMART_ALBUMS = {"All Photos", "Recently Deleted", "Hidden", "Recents", "Library"}
 ALBUMS_UNREAD = "Could not read the album list from iCloud."
 MIN_FREE_BYTES = 1 * GB
+COPY_MAX_AGE_S = 24 * 3600           # the database copy in the backup folder
 WRONG_FOLDER_MESSAGE = (
     "This is not your backup folder: there is no iPhotoVault backup in it. Connect the right "
     "drive. If you emptied the folder yourself, choose it again on the Storage page.")
@@ -575,6 +578,17 @@ class SyncEngine:
             result.outcome, result.message = Outcome.ICLOUD_UNAVAILABLE, REFUSED_MESSAGE
 
     # ------------------------------------------------------------- database snapshot
+    def _copy_is_current(self, copy: Path, account_id: int) -> bool:
+        """True only when the copy itself shows the same files and albums. Written once a day in
+        any case, for the history and the settings."""
+        try:
+            if not 0 <= time.time() - copy.stat().st_mtime < COPY_MAX_AGE_S:
+                return False
+            with contextlib.closing(sqlite3.connect(f"{copy.as_uri()}?mode=ro", uri=True)) as c:
+                return library_marker(c, account_id) == library_marker(self.ctx.db.conn, account_id)
+        except (OSError, sqlite3.Error, ValueError):
+            return False                 # gone, damaged or on a network path: write it again
+
     def _snapshot_database(self, layout: LibraryLayout, account_id: int, settings) -> None:
         """Copy the database into the backup folder, holding only this account's records:
         the folder may belong to another family member, who must not see anyone else's."""
@@ -583,6 +597,8 @@ class SyncEngine:
             dest = layout.database_snapshot_dir / "photovault.db"
             tmp = dest.with_suffix(".db.pvtmp")
             _remove_sqlite_file(tmp)   # left over from an interrupted snapshot
+            if self._copy_is_current(dest, account_id):
+                return
             self.ctx.db.backup_to(tmp)
             copy = Database(tmp)
             try:
