@@ -19,6 +19,10 @@ _MFA_CODE = re.compile(
     r"(?i)\b(verification code|security code|mfa code|2fa code|code)(\s*[:=]?\s*)(\d{6})\b"
 )
 _CLI_PASSWORD = re.compile(r"(?i)(\s(?:-p|--password|--smtp-password)[\s=])(\S+)")
+# Apple's signed links open a photo without a sign-in: only the server name stays. Network errors
+# name the server and the rest apart ("Max retries exceeded with url: /B/...?o=...&s=...").
+_URL = re.compile(r"(?i)\b(https?://)([^\s/?#\"'<>]+)[/?#][^\s\"'<>]+")
+_URL_PATH = re.compile(r"(?i)\b(url:\s*)/[^\s\"'<>]+")
 _EMAIL = re.compile(r"\b([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 
 
@@ -53,6 +57,9 @@ class SecretRedactor:
             secrets = sorted(self._secrets, key=len, reverse=True)
         for s in secrets:
             text = text.replace(s, MASK)
+        text = _URL.sub(lambda m: m.group(1) + (MASK if "@" in m.group(2) else m.group(2))
+                        + "/" + MASK, text)
+        text = _URL_PATH.sub(lambda m: m.group(1) + "/" + MASK, text)
         text = _CLI_PASSWORD.sub(lambda m: m.group(1) + MASK, text)
         text = _BEARER.sub(lambda m: m.group(1) + " " + MASK, text)  # before key=value
         text = _KEY_VALUE.sub(lambda m: m.group(1) + m.group(2) + MASK, text)

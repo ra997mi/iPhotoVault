@@ -52,3 +52,25 @@ def test_log_file_never_contains_secret(tmp_path):
     content = (tmp_path / "photovault.log").read_text(encoding="utf-8")
     assert "Sup3rS3cret!" not in content
     assert "boom" in content and "ValueError" in content
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("HTTPSConnectionPool(host='cvws.icloud-content.com', port=443): Max retries exceeded with url: "
+     "/B/AbC9xyz/IMG_1.HEIC?o=AoFg&v=1&e=1700000000&s=Sig-Nature (Caused by ReadTimeoutError)",
+     "HTTPSConnectionPool(host='cvws.icloud-content.com', port=443): Max retries exceeded with url: "
+     "/*** (Caused by ReadTimeoutError)"),
+    ("404 Client Error for url: https://cvws.icloud-content.com/B/AbC9xyz?o=AoFg&s=Sig",
+     "404 Client Error for url: https://cvws.icloud-content.com/***"),
+    ("Cannot open 'https://p42.icloud.com:443?token2=Sig'.", "Cannot open 'https://p42.icloud.com:443/***'."),
+    ("GET http://user:pw@host.example/a then https://b.example/c,d?s=Sig,Nature",
+     "GET http://***/*** then https://b.example/***"),
+])
+def test_signed_links_are_hidden_and_the_server_stays(redactor, text, expected):
+    assert redactor.redact(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "Could not reach https://www.icloud.com", "See https://www.icloud.com/ first",
+    "Photos/2025/IMG_1.HEIC downloaded", r"C:\Backup\Photos\IMG_1.HEIC is damaged"])
+def test_other_text_with_slashes_is_kept(redactor, text):
+    assert redactor.redact(text) == text

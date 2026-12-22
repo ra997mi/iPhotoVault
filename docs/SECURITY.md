@@ -32,6 +32,7 @@ Every log handler runs through `RedactingFilter`:
 - secrets passed through the credential store are masked wherever they appear;
 - `password=`, `token=`, `X-Apple-*` headers, cookies, `Authorization`/`Bearer` values,
   six-digit verification codes and `--password` arguments are masked;
+- web addresses keep only the server name: Apple's signed links open a photo without a sign-in;
 - email addresses are shortened to `j***@example.com`;
 - exception tracebacks are redacted too.
 
