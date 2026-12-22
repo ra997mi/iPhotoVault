@@ -31,7 +31,7 @@ from app.notifications.results import news_of
 from app.scheduler.schedule import Scheduler
 from app.services.app_context import AppContext, adopt_current_account
 from app.services.errors import MESSAGES, Outcome
-from app.services.health import backup_health
+from app.services.health import backup_health, overdue, with_overdue
 from app.services.sync_engine import REFUSED_RETRY_S, SyncEngine, SyncMode, SyncResult
 from app.storage.atomic import cleanup_stale_temp_files
 from app.updates.agent import UpdateAgent
@@ -40,6 +40,7 @@ from app.workers.locks import FileLock
 
 log = logging.getLogger(__name__)
 
+OVERDUE_CHECK_S = 3600
 MANUAL_MODES = {"full_scan": SyncMode.FULL, "retry_failed": SyncMode.RETRY_FAILED,
                 "rescan": SyncMode.RESCAN, "verify": SyncMode.VERIFY, "albums": SyncMode.ALBUMS}
 ICLOUD_HOSTS = (("www.icloud.com", 443), ("p01-ckdatabase.icloud.com", 443))
@@ -124,6 +125,7 @@ class WorkerService:
         self._status = "idle"
         self._message = ""
         self._last_auth_check = 0.0
+        self._overdue_tick = self._overdue_due = 0.0
         self._seed_schedulers(startup_delay_s)
         self.updates = updates or UpdateAgent(
             ctx, self.channel, lambda title, text: self.notifier.notify(Kind.UPDATE_AVAILABLE, title, text),
@@ -166,9 +168,29 @@ class WorkerService:
         self._asked = {aid: m for aid, m in self._asked.items() if aid in self.schedulers}
 
     def _update_health(self, account_id: int) -> None:
-        h = backup_health(MediaRepository(self.ctx.db, account_id),
-                          SyncRepository(self.ctx.db, account_id))
-        self._accounts[account_id]["health"] = {"kind": h.kind, "text": h.text}
+        sync = SyncRepository(self.ctx.db, account_id)
+        late = overdue(sync.waiting_since(), self.clock())
+        h = with_overdue(backup_health(MediaRepository(self.ctx.db, account_id), sync), late)
+        self._accounts[account_id].update(health={"kind": h.kind, "text": h.text}, overdue=late)
+
+    def _check_overdue(self) -> None:
+        """Once an hour. After a start or a long sleep of the PC, the backup gets an hour to
+        catch up first."""
+        now = self.clock()
+        if now - self._overdue_tick > 600:
+            self._overdue_due = now + OVERDUE_CHECK_S
+        self._overdue_tick = now
+        if now < self._overdue_due:
+            return
+        self._overdue_due = now + OVERDUE_CHECK_S
+        for account_id in self.schedulers:
+            if self.busy and account_id == self._running_account:
+                continue
+            self._update_health(account_id)
+            if late := self._accounts[account_id]["overdue"]:
+                self._notify(account_id, Kind.BACKUP_OVERDUE, late, "Open iPhotoVault to see why.")
+            else:
+                self._notifier_for(account_id).resolve(Kind.BACKUP_OVERDUE)
 
     def _new_scheduler(self, row, delay_s: float) -> Scheduler:
         sch = Scheduler(clock=self.clock)
@@ -258,6 +280,7 @@ class WorkerService:
         self._collect_finished()
         self._close_crashed_runs()
         self._check_auth_recovered()
+        self._check_overdue()
         self._update_step()
         if not self.busy and not self.shutdown_requested.is_set():
             nxt = self._next_run()
@@ -630,6 +653,7 @@ class WorkerService:
             out.append({"id": account_id, "name": info["name"], "apple_id": info["apple_id"],
                         "status": status, "message": info["message"],
                         "last_result": info["last_result"], "health": info["health"],
+                        "overdue": info["overdue"],
                         "queued": account_id in queued,
                         "next_run_at": self._next_run_of(account_id)})
         return out

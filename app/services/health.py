@@ -5,9 +5,13 @@ is missing, unreadable or not delivered by iCloud always shows."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 from app.database.repositories import MediaRepository, SyncRepository
+
+
+OVERDUE_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,20 @@ def plural(n: int, noun: str) -> str:
 
 def _verb(n: int) -> str:
     return "is" if n == 1 else "are"
+
+
+def overdue(waiting_since: str | None, now: float | None = None) -> str:
+    """waiting_since: SyncRepository.waiting_since(). "" while there is nothing to warn about."""
+    if not waiting_since:
+        return ""
+    now = datetime.now(timezone.utc).timestamp() if now is None else now
+    days = int((now - datetime.fromisoformat(waiting_since).timestamp()) // 86400)
+    return f"No successful backup for {days} days" if days >= OVERDUE_DAYS else ""
+
+
+def with_overdue(health: Health, text: str) -> Health:
+    """An old backup is not "backed up"; a more exact problem keeps its own text."""
+    return replace(health, kind="warn", text=text) if text and health.kind != "warn" else health
 
 
 def backup_health(media: MediaRepository, sync: SyncRepository) -> Health:

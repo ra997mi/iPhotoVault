@@ -95,7 +95,7 @@ class SettingsPage(Page):
         w["notifications_enabled"] = Toggle("Show Windows notifications")
         w["notify_backup_completed"] = Toggle("When a backup downloads new files")
         w["notify_new_media"] = Toggle("When new photos are found")
-        w["notify_problems"] = Toggle("When something needs attention (sign-in, drive, storage, internet)")
+        w["notify_problems"] = Toggle("When something needs attention (sign-in, drive, storage, internet, no recent backup)")
         w["check_for_updates"] = Toggle("Check for updates automatically")
         for k in ("start_with_windows", "minimize_to_tray", "check_for_updates"):
             f.addRow(w[k])

@@ -34,7 +34,7 @@ from app.paths import AppPaths
 from app.security.credentials import CredentialError
 from app.services.account_service import AccountService
 from app.services.app_context import AppContext, bootstrap
-from app.services.health import backup_health
+from app.services.health import backup_health, overdue, with_overdue
 from app.storage.disk import check_destination
 
 ACTIONS = ("init", "status", "set_backup_folder", "set_apple_id", "save_password",
@@ -147,7 +147,8 @@ def _account_entry(ctx: AppContext, row, accounts: AccountService) -> dict:
             "auth_status": row["auth_status"],
             "password_saved": accounts.has_password(row["account_identifier"]),
             "last_backup": last["completed_at"] if last else None,
-            "backup_state": backup_health(scoped.media, scoped.sync).text}
+            "backup_state": with_overdue(backup_health(scoped.media, scoped.sync),
+                                         overdue(scoped.sync.waiting_since())).text}
 
 
 def status(ctx: AppContext) -> dict:

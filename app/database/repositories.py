@@ -595,6 +595,14 @@ class SyncRepository:
         """Make the next backup a full one (has_gap), also when no worker is running now."""
         self.set_status(self.create_job("full_scan", account_id), "failed", reason)
 
+    def waiting_since(self) -> str | None:
+        """When the last successful backup ended; before the first one, when it was first tried."""
+        if (last := self.last_successful()) is not None:
+            return last["completed_at"]
+        scope, p = self._scope()
+        return self.db.query_one("SELECT MIN(created_at) FROM sync_jobs WHERE job_type NOT IN "
+                                 f"('verify','albums','auth'){scope}", p)[0]
+
     def last_successful(self):
         """The last run that looked in iCloud: checking the local library or reading albums
         is not a backup."""

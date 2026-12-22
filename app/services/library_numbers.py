@@ -14,13 +14,15 @@ class LibraryNumbers:
     bytes_stored: int
     health: Health
     last_backup: str | None          # when the last backup that looked in iCloud ended
+    waiting_since: str | None        # see overdue()
 
 
 def library_numbers(db, account_id: int | None) -> LibraryNumbers:
     media, sync = MediaRepository(db, account_id), SyncRepository(db, account_id)
     last = sync.last_successful()
     return LibraryNumbers(media.completed_counts_by_type(), media.total_bytes_stored(),
-                          backup_health(media, sync), last["completed_at"] if last else None)
+                          backup_health(media, sync), last["completed_at"] if last else None,
+                          sync.waiting_since())
 
 
 class NumbersCache(dict):

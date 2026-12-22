@@ -24,12 +24,13 @@ class Kind(str, enum.Enum):
     STORAGE_LOW = "storage_low"
     DESTINATION_UNAVAILABLE = "destination_unavailable"
     OFFLINE = "offline"
+    BACKUP_OVERDUE = "backup_overdue"
     RESUMED = "resumed"
     UPDATE_AVAILABLE = "update_available"   # also "update not installed"
 
 
 PROBLEMS = {Kind.AUTH_EXPIRED, Kind.DOWNLOAD_FAILED, Kind.STORAGE_LOW,
-            Kind.DESTINATION_UNAVAILABLE, Kind.OFFLINE}
+            Kind.DESTINATION_UNAVAILABLE, Kind.OFFLINE, Kind.BACKUP_OVERDUE}
 
 
 class Notifier(Protocol):

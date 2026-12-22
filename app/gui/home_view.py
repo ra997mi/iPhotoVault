@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.gui.widgets import human_bytes, human_time
+from app.services.health import overdue, with_overdue
 from app.services.library_numbers import LibraryNumbers
 
 STATUS_TEXT = {
@@ -60,7 +61,7 @@ def account_status(entry: dict, numbers: LibraryNumbers) -> str:
     if entry.get("queued") and status != "syncing":
         return "Waiting for its turn"
     if status == "idle":
-        return numbers.health.text
+        return with_overdue(numbers.health, overdue(numbers.waiting_since)).text
     return STATUS_TEXT.get(status, ("", status or ""))[1]
 
 
@@ -105,13 +106,14 @@ def _headline(f: HomeFacts, status: str, own: dict, progress: dict,
               next_run: str | None) -> tuple[str, str, str]:
     kind, text = STATUS_TEXT.get(status, ("idle", status))
     detail = own.get("message", "")
+    late = overdue(f.numbers.waiting_since)
     if status == "syncing":
         text = PHASE_TEXT.get(progress.get("phase", ""), text)
         detail = f"{progress.get('downloaded', 0):,} file(s) downloaded this run"
         if progress.get("current"):
             detail += f" · {progress['current']}"
     elif status == "idle":
-        health = f.numbers.health
+        health = with_overdue(f.numbers.health, late)
         kind, text = health.kind, health.text
         when = human_time(f.numbers.last_backup) if f.numbers.last_backup else "not yet"
         detail = f"Last backup {when} · {_plan(f, next_run)}"
@@ -120,6 +122,8 @@ def _headline(f: HomeFacts, status: str, own: dict, progress: dict,
     elif status == "stopped":
         detail = ("Backups only run while the background worker is running. It starts automatically "
                   "when you sign in to Windows.")
+    if late and status not in ("syncing", "not_configured") and text != late:
+        detail = f"{detail}\n{late}.".lstrip("\n")
     return kind, text, detail
 
 

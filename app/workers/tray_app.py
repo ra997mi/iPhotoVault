@@ -61,10 +61,11 @@ def tray_status(state: dict) -> str:
         return f"Backing up {running.get('name') or running.get('apple_id', '')}"
     if need:
         return "Needs attention: " + ", ".join(need)
+    late = next((f". {a['overdue']}" for a in accounts if a.get("overdue")), "")
     if state.get("paused"):
-        return "Paused"
+        return "Paused" + late
     if any(a.get("status") == "waiting_network" for a in accounts):
-        return "Waiting for the internet"
+        return "Waiting for the internet" + late
     doubt = next((a for a in accounts if (a.get("health") or {}).get("kind", "good") != "good"), None)
     if doubt:
         name = f"{doubt.get('name') or doubt.get('apple_id', '')}: " if len(accounts) > 1 else ""
@@ -144,7 +145,8 @@ def run_tray(ctx) -> int:
              "download_failed": QSystemTrayIcon.MessageIcon.Warning,
              "storage_low": QSystemTrayIcon.MessageIcon.Warning,
              "destination_unavailable": QSystemTrayIcon.MessageIcon.Warning,
-             "offline": QSystemTrayIcon.MessageIcon.Warning}
+             "offline": QSystemTrayIcon.MessageIcon.Warning,
+             "backup_overdue": QSystemTrayIcon.MessageIcon.Warning}
     notifier.show.connect(lambda kind, title, msg: tray.showMessage(
         title, msg, icons.get(kind, QSystemTrayIcon.MessageIcon.Information), 8000))
 
