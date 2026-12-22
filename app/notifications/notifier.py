@@ -78,6 +78,11 @@ class FilteredNotifier:
             except Exception:
                 log.exception("Could not show notification")
 
+    def reported(self, kind: Kind) -> bool:
+        """The user was told about this problem and it is not over yet."""
+        with self._lock:
+            return kind in self._active_problems
+
     def resolve(self, kind: Kind) -> bool:
         """Problem fixed; returns True if it had been reported (so 'resumed' can be sent)."""
         with self._lock:

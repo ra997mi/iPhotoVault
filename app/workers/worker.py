@@ -28,6 +28,7 @@ from app.database.repositories import MediaRepository, SyncRepository
 from app.downloader.process import remove_leftover_folders
 from app.icloud.locator import IcloudpdInfo
 from app.notifications.notifier import FilteredNotifier, Kind, LogNotifier, Notifier
+from app.notifications.results import news_of
 from app.scheduler.schedule import Scheduler
 from app.services.app_context import AppContext, adopt_current_account
 from app.services.errors import MESSAGES, Outcome
@@ -588,43 +589,11 @@ class WorkerService:
 
     def _notify_result(self, account_id: int | None, res: SyncResult) -> None:
         n = self._notifier_for(account_id)
-
-        def notify(kind: Kind, title: str, text: str) -> None:
-            self._notify(account_id, kind, title, text)
-
-        o = res.outcome
-        if o in (Outcome.AUTH_REQUIRED, Outcome.AUTH_FAILED):
-            notify(Kind.AUTH_EXPIRED, "iCloud sign-in needed", res.message)
-            return
-        if o == Outcome.DESTINATION_UNAVAILABLE:
-            notify(Kind.DESTINATION_UNAVAILABLE, "Backup drive not available", res.message)
-            return
-        if n.resolve(Kind.DESTINATION_UNAVAILABLE):
-            notify(Kind.RESUMED, "Backup resumed", "The backup drive is available again.")
-        if o == Outcome.OFFLINE:
-            notify(Kind.OFFLINE, "Internet connection lost", res.message)
-            return
-        if res.low_space or o == Outcome.DISK_FULL:
-            notify(Kind.STORAGE_LOW, "Backup drive almost full", MESSAGES[Outcome.DISK_FULL]
-                   if o == Outcome.DISK_FULL else "Less space is left on the backup drive than "
-                                                  "your warning level.")
-        else:
-            n.resolve(Kind.STORAGE_LOW)
-        if o in (Outcome.PERMISSION_DENIED, Outcome.ENGINE_MISSING):
-            notify(Kind.DOWNLOAD_FAILED, "Backup could not run", res.message)
-        elif o in (Outcome.PARTIAL, Outcome.FAILED, Outcome.STALLED):
-            notify(Kind.DOWNLOAD_FAILED, "Some downloads failed", res.message)
-        elif o == Outcome.SUCCESS:
-            n.resolve(Kind.DOWNLOAD_FAILED)
-        if res.new_media and res.mode in (SyncMode.INCREMENTAL, SyncMode.FULL, SyncMode.RETRY_FAILED,
-                                          SyncMode.RESCAN):
-            notify(Kind.NEW_MEDIA, "New photos backed up",
-                   f"{res.new_media} new photo(s) and video(s) saved.")
-        if o in (Outcome.SUCCESS, Outcome.PARTIAL) and res.files_downloaded:
-            complete = o == Outcome.SUCCESS and res.message == MESSAGES[Outcome.SUCCESS]
-            notify(Kind.BACKUP_COMPLETED, "Backup complete" if complete else "Backup finished",
-                   f"{res.files_downloaded} file(s) downloaded." + ("" if complete else
-                                                                    f" {res.message}"))
+        news = news_of(res, drive_was_gone=n.reported(Kind.DESTINATION_UNAVAILABLE))
+        for kind in news.solved:
+            n.resolve(kind)
+        for notice in news.notices:
+            self._notify(account_id, *notice)
 
     def _check_auth_recovered(self, force: bool = False) -> None:
         blocked = [aid for aid, sch in self.schedulers.items()
