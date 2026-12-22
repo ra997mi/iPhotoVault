@@ -107,7 +107,7 @@ def test_folders_left_by_a_crash_are_removed_unless_in_use(tmp_path, monkeypatch
     other.mkdir()
     proc = IcloudpdProcess([sys.executable, "-c", "input()"], []).start()
     try:
-        used = next(p for p in tmp_path.glob("pv-icloudpd-*") if p != old)
+        used = next(p for p in tmp_path.glob("pv-icloudpd-*") if p not in (old, starting))
         process.remove_leftover_folders()
         assert not old.exists() and other.exists() and starting.exists()
         os.utime(used, (1, 1))                  # a sign-in window left open for a long time
