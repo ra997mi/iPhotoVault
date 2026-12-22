@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (not released yet)
+## 1.2.0 (2026-12-22)
 **Backups**
 - A backup that was cut short is finished by the next one. iCloud lists the newest items first
   and a quick check stops at files it already has, so the older rest could be skipped until the
