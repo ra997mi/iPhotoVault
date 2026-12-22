@@ -257,8 +257,5 @@ class StoragePage(Page):
             for k, v in enumerate([human_bytes(g["size"]), str(g["count"]), "\n".join(paths)]):
                 self.dups.setItem(i, k, QTableWidgetItem(v))
         self.dups.resizeRowsToContents()
-        mine, params = ("AND account_id=?", (ctx.account_id,)) if ctx.account_id else ("", ())
-        q = ctx.db.query_one("SELECT COUNT(*) FROM media WHERE quarantined_path IS NOT NULL "
-                             + mine, params)[0]
-        self.quarantine.setText(f"Damaged copies moved to Quarantine: {q:,} (they are downloaded again "
+        self.quarantine.setText(f"Damaged copies moved to Quarantine: {ctx.media.count_quarantined():,} (they are downloaded again "
                                 "automatically; the damaged files are kept for you to inspect).")

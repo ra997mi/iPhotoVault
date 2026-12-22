@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from app.database.repositories import MediaRepository
 from app.security.path_safety import is_within
 from app.storage.atomic import atomic_write
 from app.storage.disk import GB, check_destination
@@ -127,9 +128,7 @@ def _relocate(ctx, new_root: str, copy_existing: bool, cancel: threading.Event |
         raise RelocationError("The current backup folder is not available, so nothing can be copied. "
                               "Connect its drive and try again.")
     if copy_existing and old:
-        mine, params = (" AND account_id=?", (account_id,)) if account_id else ("", ())
-        rows = ctx.db.query_all("SELECT local_path, sha256, file_size FROM media "
-                                "WHERE download_status='completed'" + mine, params)
+        rows = MediaRepository(ctx.db, account_id).completed_files()
         needed = sum(r["file_size"] or 0 for r in rows if not _same_size(new, r))
         if status.free_bytes - GB < needed:
             raise RelocationError("There is not enough free space on the new drive.")

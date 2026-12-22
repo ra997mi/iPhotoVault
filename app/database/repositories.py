@@ -270,6 +270,22 @@ class MediaRepository:
                                 f"WHERE download_status='completed'{scope}", p)
         return int(row[0])
 
+    def completed_files(self):
+        scope, p = self._scope()
+        return self.db.query_all("SELECT local_path, sha256, file_size FROM media "
+                                 f"WHERE download_status='completed'{scope}", p)
+
+    def count_quarantined(self) -> int:
+        scope, p = self._scope()
+        return self.db.query_one("SELECT COUNT(*) FROM media WHERE quarantined_path IS NOT NULL"
+                                 f"{scope}", p)[0]
+
+    def devices(self):
+        """The cameras found in the photos, most recently used first."""
+        scope, p = self._scope()
+        return self.db.query_all(f"SELECT device_name, last_seen FROM devices WHERE 1=1{scope} "
+                                 "ORDER BY last_seen DESC", p)
+
     def duplicate_groups(self) -> list[dict[str, Any]]:
         """Files with identical content (same SHA-256) stored under different asset records."""
         scope, p = self._scope()
@@ -490,6 +506,14 @@ class SyncRepository:
         scope, p = self._scope()
         return self.db.query_all(f"SELECT * FROM sync_jobs WHERE 1=1{scope} "
                                  "ORDER BY id DESC LIMIT ?", (*p, limit))
+
+    def jobs_with_numbers(self, limit: int):
+        """The latest jobs, each with what it downloaded."""
+        scope, p = self._jobs_of_account("j.id")
+        return self.db.query_all(
+            "SELECT j.*, h.files_downloaded, h.files_failed, h.bytes_downloaded FROM sync_jobs j "
+            f"LEFT JOIN sync_history h ON h.job_id=j.id WHERE 1=1{scope} ORDER BY j.id DESC LIMIT ?",
+            (*p, limit))
 
     def has_gap(self) -> bool:
         """True when a run since the last complete scan was cut short after it had saved

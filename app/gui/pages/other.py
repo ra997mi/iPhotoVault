@@ -96,11 +96,7 @@ class DevicesPage(Page):
                     "Saved in Credential Manager" if svc.has_password(r["account_identifier"]) else "Not saved"]
             for k, v in enumerate(vals):
                 self.accounts.setItem(i, k, QTableWidgetItem(v))
-        if ctx.account_id is None:
-            devs = ctx.db.query_all("SELECT device_name, last_seen FROM devices ORDER BY last_seen DESC")
-        else:
-            devs = ctx.db.query_all("SELECT device_name, last_seen FROM devices WHERE account_id=? "
-                                    "ORDER BY last_seen DESC", (ctx.account_id,))
+        devs = ctx.media.devices()
         self.devices.setRowCount(len(devs))
         for i, d in enumerate(devs):
             self.devices.setItem(i, 0, QTableWidgetItem(d["device_name"]))

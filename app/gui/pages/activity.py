@@ -71,12 +71,7 @@ class ActivityPage(Page):
         self._was_syncing = syncing
 
     def load(self) -> None:
-        ctx = self.win.ctx
-        mine, params = ("WHERE j.account_id=? ", (ctx.account_id,)) if ctx.account_id else ("", ())
-        jobs = ctx.db.query_all(
-            "SELECT j.*, h.files_downloaded, h.files_failed, h.bytes_downloaded FROM sync_jobs j "
-            "LEFT JOIN sync_history h ON h.job_id=j.id " + mine + "ORDER BY j.id DESC LIMIT 200",
-            params)
+        jobs = self.win.ctx.sync.jobs_with_numbers(200)
         self.runs.setRowCount(len(jobs))
         for i, j in enumerate(jobs):
             vals = [JOB_NAMES.get(j["job_type"], j["job_type"]), j["status"].capitalize(),

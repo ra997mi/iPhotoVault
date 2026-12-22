@@ -13,7 +13,6 @@ holds up the others.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import socket
@@ -36,7 +35,7 @@ from app.services.health import backup_health
 from app.services.sync_engine import REFUSED_RETRY_S, SyncEngine, SyncMode, SyncResult
 from app.storage.atomic import cleanup_stale_temp_files
 from app.updates.agent import UpdateAgent
-from app.workers.ipc import WorkerChannel
+from app.workers.ipc import WorkerChannel, WorkerClient
 from app.workers.locks import FileLock
 
 log = logging.getLogger(__name__)
@@ -137,8 +136,7 @@ class WorkerService:
         return next(iter(self.schedulers.values()), self._no_account)
 
     def _seed_schedulers(self, startup_delay_s: float) -> None:
-        state = self.ctx.db.query_one("SELECT value FROM worker_state WHERE key='paused'")
-        self._paused = bool(state and state["value"] == "true")
+        self._paused = WorkerClient(self.ctx.db).state().get("paused") is True
         self._no_account.paused = self._paused
         self._no_account.next_run_at = self.clock() + startup_delay_s
         self._refresh_accounts(startup_delay_s)
@@ -181,14 +179,13 @@ class WorkerService:
         sch.last_verify_at = max((_ts(r["completed_at"]) for r in verify if r),
                                  default=sch.last_full_at)
         sch.paused = self._paused
-        needed = self.ctx.db.query_one("SELECT value FROM worker_state WHERE key='full_needed'")
-        sch.full_needed = bool(needed) and row["id"] in json.loads(needed["value"])
+        before = WorkerClient(self.ctx.db).state()        # what the last worker left
+        sch.full_needed = row["id"] in before.get("full_needed", ())
         if row["auth_status"] in AUTH_BLOCKING or _never_signed_in(row):
             sch.blocked_reason = "auth_required"
             if _never_signed_in(row):
                 self._first_sign_in.add(row["id"])
-        refused = self.ctx.db.query_one("SELECT value FROM worker_state WHERE key='refused_until'")
-        until = json.loads(refused["value"]).get(str(row["id"]), 0) if refused else 0
+        until = before.get("refused_until", {}).get(str(row["id"]), 0)
         now = self.clock()
         sch.refused_until = until if now < until <= now + REFUSED_RETRY_S else 0.0
         sch.next_run_at = max(now + delay_s, sch.refused_until)

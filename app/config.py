@@ -192,10 +192,6 @@ def effective_settings(base: Settings, account_row) -> Settings:
     return replace(base, **values)
 
 
-def suggested_backup_folder() -> str:
-    return "C:\\PhotoVault"
-
-
 class SettingsService:
     """Loads and saves Settings through the database."""
 
